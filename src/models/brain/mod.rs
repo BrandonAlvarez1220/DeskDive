@@ -13,7 +13,9 @@ pub(super) mod transport;
 
 use std::sync::Arc;
 
-use super::{Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig};
+use super::{
+    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig, persona::Persona,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum MotorMode {
@@ -36,28 +38,34 @@ impl Brain for Disabled {
 }
 
 pub fn build(profile: &ProfileConfig, api_key: Option<&str>) -> Result<Arc<dyn Brain>, ModelError> {
-    build_with_motor(profile, api_key, MotorMode::Unspecified)
+    build_with_motor(
+        profile,
+        api_key,
+        MotorMode::Unspecified,
+        &Persona::default(),
+    )
 }
 
 pub(crate) fn build_with_motor(
     profile: &ProfileConfig,
     api_key: Option<&str>,
     motor: MotorMode,
+    persona: &Persona,
 ) -> Result<Arc<dyn Brain>, ModelError> {
     if profile.adapter == "disabled" {
         return Ok(Arc::new(Disabled));
     }
     if profile.adapter == "gemini-live" {
         return Ok(Arc::new(gemini_live::Live::with_motor(
-            profile, api_key, motor,
+            profile, api_key, motor, persona,
         )?));
     }
     if profile.adapter == "openai-responses" {
         return Ok(Arc::new(responses::Responses::new(
-            profile, api_key, motor,
+            profile, api_key, motor, persona,
         )?));
     }
     Ok(Arc::new(chat::Chat::new_with_motor(
-        profile, api_key, motor,
+        profile, api_key, motor, persona,
     )?))
 }

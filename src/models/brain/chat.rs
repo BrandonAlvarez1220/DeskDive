@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::{
-    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig, anthropic,
-    deepseek, media, ollama, openai_compat, tools,
+    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, Persona, ProfileConfig,
+    anthropic, deepseek, media, ollama, openai_compat, tools,
     transport::{Events, Records, Transport, invalid_response, output},
 };
 use crate::{
@@ -116,6 +116,7 @@ pub(super) struct Chat {
     transport: Transport,
     model: String,
     transcripts: Arc<TranscriptStore>,
+    persona: Persona,
 }
 
 #[derive(Default)]
@@ -251,6 +252,7 @@ impl Chat {
         profile: &ProfileConfig,
         api_key: Option<&str>,
         motor: super::MotorMode,
+        persona: &Persona,
     ) -> Result<Self, ModelError> {
         let (protocol, model) = match profile.adapter.as_str() {
             "deepseek-chat" => (
@@ -292,6 +294,7 @@ impl Chat {
             transport,
             model: profile.model.as_deref().unwrap_or(model).to_owned(),
             transcripts: Arc::default(),
+            persona: persona.clone(),
         })
     }
 
@@ -305,6 +308,8 @@ impl Chat {
             "model":self.model, "stream":true,
             "messages":messages.iter().chain(turn).collect::<Vec<_>>(),
         });
+        self.persona
+            .apply_chat(&mut payload, matches!(self.protocol, Protocol::Anthropic));
         if let Protocol::DeepSeek(mode) = &self.protocol {
             mode.configure(&mut payload);
         }

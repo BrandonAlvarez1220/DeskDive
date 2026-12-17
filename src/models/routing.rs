@@ -22,6 +22,7 @@ impl Default for RoutingConfig {
             },
             profiles: BTreeMap::new(),
             verify_roi: None,
+            persona: Default::default(),
         }
     }
 }
@@ -70,9 +71,14 @@ impl RoutingConfig {
     }
 
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ModelError> {
+        let path = path.as_ref();
         let source = fs::read_to_string(path)
             .map_err(|e| ModelError::Config(format!("Cannot read routing file ({})", e.kind())))?;
-        Self::from_toml_str(&source)
+        let mut config = Self::from_toml_str(&source)?;
+        config
+            .persona
+            .rebase(path.parent().unwrap_or_else(|| Path::new("")));
+        Ok(config)
     }
 
     fn profile(&self, name: &str) -> Result<ProfileConfig, ModelError> {
@@ -259,6 +265,7 @@ impl Selected {
 /// can build a replacement bundle before dropping the currently active one.
 pub fn build_models(config: &RoutingConfig) -> Result<ModelBundle, ModelError> {
     let routes = &config.routing;
+    let persona = config.persona.resolve()?;
     let mut active = BTreeMap::new();
     for name in [&routes.speech, &routes.brain, &routes.motor, &routes.verify] {
         if active.contains_key(name) {
@@ -322,7 +329,12 @@ pub fn build_models(config: &RoutingConfig) -> Result<ModelBundle, ModelError> {
         },
         brain: match &brain_route.gateway {
             Some(g) => g.brain.clone(),
-            None => brain::build_with_motor(&brain_route.profile, brain_route.key(), motor_mode)?,
+            None => brain::build_with_motor(
+                &brain_route.profile,
+                brain_route.key(),
+                motor_mode,
+                &persona,
+            )?,
         },
         motor: match &motor_route.gateway {
             Some(g) => g.motor.clone(),

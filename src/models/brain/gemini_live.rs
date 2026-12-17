@@ -12,7 +12,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use super::{
-    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig,
+    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, Persona, ProfileConfig,
     echo::EchoGate,
     media, tools,
     transport::{Events, Socket, Transport, invalid_response, output, receive, send},
@@ -37,6 +37,7 @@ pub(in crate::models) struct Live {
     motor: super::MotorMode,
     transport: Transport,
     model: String,
+    persona: Persona,
 }
 
 enum Destination {
@@ -46,13 +47,19 @@ enum Destination {
 
 impl Live {
     pub fn new(profile: &ProfileConfig, key: Option<&str>) -> Result<Self, ModelError> {
-        Self::with_motor(profile, key, super::MotorMode::Unspecified)
+        Self::with_motor(
+            profile,
+            key,
+            super::MotorMode::Unspecified,
+            &Persona::default(),
+        )
     }
 
     pub(super) fn with_motor(
         profile: &ProfileConfig,
         key: Option<&str>,
         motor: super::MotorMode,
+        persona: &Persona,
     ) -> Result<Self, ModelError> {
         let base = profile.endpoint_url()?;
         let mut url =
@@ -71,6 +78,7 @@ impl Live {
             motor,
             transport,
             model: format!("models/{}", model.trim_start_matches("models/")),
+            persona: persona.clone(),
         })
     }
 
@@ -87,6 +95,7 @@ impl Live {
         });
         if matches!(destination, Destination::Brain(_)) {
             setup["tools"] = json!([{"functionDeclarations":tools::declarations(self.motor)}]);
+            self.persona.apply_live(&mut setup);
         }
         send(&mut socket, json!({"setup":setup})).await?;
         let ack = receive(&mut socket).await?.ok_or_else(invalid_response)?;

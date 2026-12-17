@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use super::{
-    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, ProfileConfig,
+    Brain, BrainEvent, BrainInput, Ctx, Input, ModelError, Output, Persona, ProfileConfig,
     chat::Call,
     media, tools,
     transport::{Events, Records, Transport, invalid_response, output, provider_message},
@@ -26,6 +26,7 @@ pub(super) struct Responses {
     model: String,
     reasoning_effort: Option<String>,
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    instructions: String,
 }
 
 type Session = Arc<Mutex<Transcript>>;
@@ -326,6 +327,7 @@ impl Responses {
         profile: &ProfileConfig,
         api_key: Option<&str>,
         motor: super::MotorMode,
+        persona: &Persona,
     ) -> Result<Self, ModelError> {
         let transport = Transport::new(profile.endpoint_url()?, api_key, "authorization")?;
         if transport.websocket() {
@@ -339,6 +341,7 @@ impl Responses {
             model: profile.model.as_deref().unwrap_or("gpt-4o-mini").into(),
             reasoning_effort: profile.reasoning_effort.clone(),
             sessions: Arc::default(),
+            instructions: persona.responses_instructions(INSTRUCTIONS),
         })
     }
 
@@ -355,7 +358,7 @@ impl Responses {
             tool["strict"] = json!(false);
         }
         let mut body = json!({
-            "model":self.model, "instructions":INSTRUCTIONS, "stream":true,
+            "model":self.model, "instructions":self.instructions, "stream":true,
             "tools":tools, "input":history.iter().chain(turn).collect::<Vec<_>>(),
         });
         if let Some(effort) = &self.reasoning_effort {

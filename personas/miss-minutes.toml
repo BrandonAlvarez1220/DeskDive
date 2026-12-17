@@ -1,0 +1,42 @@
+# Miss Minutes: run with
+#   deskdive run --config personas/miss-minutes.toml
+# Keep credentials in your environment or ~/.config/deskdive/env.
+
+# Voice + screen with Gemini Live (needs GEMINI_API_KEY).
+# For typed commands, set speech = "disabled" and brain = "fast" (DEEPSEEK_API_KEY),
+# or point a profile at local Ollama.
+[routing]
+speech = "passthrough"
+brain = "live"
+motor = "direct"
+verify = "os"
+
+[persona]
+# Relative to this file. Use either file or prompt, not both.
+file = "miss-minutes.md"
+# Gemini Live prebuilt voice; only brains that speak use it.
+# Remove this line if your Gemini model rejects the voice name.
+voice = "Zephyr"
+
+[profiles.live]
+adapter = "gemini-live"
+model = "gemini-4-live"
+api_key_env = "GEMINI_API_KEY"
+
+[profiles.fast]
+adapter = "deepseek-chat"
+model = "deepseek-chat"
+thinking = false
+api_key_env = "DEEPSEEK_API_KEY"
+
+# Free and offline: install Ollama with a vision model, then set brain = "local".
+[profiles.local]
+adapter = "ollama"
+model = "qwen2.5vl"
+endpoint = "http://127.0.0.1:11434"
+
+# Claude (needs ANTHROPIC_API_KEY): set brain = "claude".
+[profiles.claude]
+adapter = "anthropic"
+model = "claude-haiku-5-5"
+api_key_env = "ANTHROPIC_API_KEY"

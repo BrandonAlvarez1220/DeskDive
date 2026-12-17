@@ -14,6 +14,7 @@ use crate::desktop::{MouseButton, NormPoint, Observation, PointerState, Rect};
 pub mod aggregate;
 pub mod brain;
 pub mod motor;
+pub mod persona;
 pub mod routing;
 pub mod speech;
 pub mod verify;
@@ -201,6 +202,9 @@ pub struct RoutingConfig {
     pub profiles: BTreeMap<String, ProfileConfig>,
     /// Optional local pixel-change check in virtual desktop coordinates.
     pub verify_roi: Option<Rect>,
+    /// Optional character for the brain's replies.
+    #[serde(default)]
+    pub persona: persona::PersonaConfig,
 }
 
 #[derive(Clone, Debug, Deserialize)]
