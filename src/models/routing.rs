@@ -23,6 +23,7 @@ impl Default for RoutingConfig {
             profiles: BTreeMap::new(),
             verify_roi: None,
             persona: Default::default(),
+            wake: None,
         }
     }
 }
@@ -75,9 +76,11 @@ impl RoutingConfig {
         let source = fs::read_to_string(path)
             .map_err(|e| ModelError::Config(format!("Cannot read routing file ({})", e.kind())))?;
         let mut config = Self::from_toml_str(&source)?;
-        config
-            .persona
-            .rebase(path.parent().unwrap_or_else(|| Path::new("")));
+        let dir = path.parent().unwrap_or_else(|| Path::new(""));
+        config.persona.rebase(dir);
+        if let Some(wake) = &mut config.wake {
+            wake.rebase(dir);
+        }
         Ok(config)
     }
 

@@ -189,6 +189,8 @@ pub struct ControlConfig {
     pub review_timeout: Duration,
     pub model_timeout: Duration,
     pub capture: CaptureRequest,
+    /// Ignore voice until this wake word is heard.
+    pub wake: Option<Arc<crate::wake::WakeWord>>,
 }
 
 impl Default for ControlConfig {
@@ -199,6 +201,7 @@ impl Default for ControlConfig {
             review_timeout: Duration::from_secs(10),
             model_timeout: Duration::from_secs(60),
             capture: CaptureRequest::default(),
+            wake: None,
         }
     }
 }

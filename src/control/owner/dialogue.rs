@@ -246,6 +246,10 @@ impl Dialogue {
 pub(super) struct Microphone {
     pub events: Output<SpeechEvent>,
     onset: SpeechOnset,
+    /// With a wake word, raw audio reaches the brain only after it is heard.
+    wake: Option<crate::wake::Listener>,
+    /// A transcript held only the wake word; the next one is the command.
+    armed: Option<Instant>,
     _cancel: tokio_util::sync::DropGuard,
 }
 
@@ -656,9 +660,14 @@ impl Owner {
             })
             .boxed();
         let ctx = self.context(CancellationToken::new());
+        let wake = (self.config.wake.as_ref())
+            .filter(|wake| duplex && wake.hears_audio())
+            .map(|wake| wake.listener());
         self.speech = Some(Microphone {
             _cancel: ctx.cancellation_token.clone().drop_guard(),
             onset: SpeechOnset::default(),
+            wake,
+            armed: None,
             events: self.models.speech.open(ctx, pcm),
         });
         if self.status.state == Ready {
@@ -685,6 +694,9 @@ impl Owner {
                 if text.trim().is_empty() {
                     return;
                 }
+                let Some(text) = self.addressed(text) else {
+                    return;
+                };
                 if self.status.state == Running
                     || (self.desktop.capabilities().capture && instant::parse(&text).is_some())
                 {
@@ -710,13 +722,28 @@ impl Owner {
                     brain.send_audio(pcm);
                     return;
                 }
-                let gate = &mut self.speech.as_mut().unwrap().onset;
+                let microphone = self.speech.as_mut().unwrap();
                 if audio_playing {
-                    *gate = SpeechOnset::default();
+                    // Never wake on the assistant's own voice saying its name.
+                    microphone.onset = SpeechOnset::default();
+                    if let Some(wake) = &mut microphone.wake {
+                        wake.reset();
+                    }
                     return;
                 }
-                let Some(onset) = gate.push(pcm) else {
-                    return;
+                let onset = match &mut microphone.wake {
+                    Some(wake) => {
+                        let Some(heard) = wake.push(&pcm) else {
+                            return;
+                        };
+                        heard
+                    }
+                    None => {
+                        let Some(onset) = microphone.onset.push(pcm) else {
+                            return;
+                        };
+                        onset
+                    }
                 };
                 self.partial(String::new());
                 if self.dialogue.is_some() {
@@ -757,6 +784,38 @@ impl Owner {
         };
         self.status.state = Running;
         self.prepare_brain(prompt, None);
+    }
+}
+
+/// After a bare wake word, how long the next transcript counts as a command.
+const WAKE_WINDOW: Duration = Duration::from_secs(8);
+
+impl Owner {
+    /// With a wake phrase, an idle session acts only on transcripts that start
+    /// with it. A running task still takes spoken corrections as before.
+    fn addressed(&mut self, text: String) -> Option<String> {
+        let Some(wake) = self.config.wake.clone().filter(|w| w.has_phrase()) else {
+            return Some(text);
+        };
+        if self.status.state == Running {
+            return Some(text);
+        }
+        let microphone = self.speech.as_mut()?;
+        let now = Instant::now();
+        let armed = microphone.armed.take().is_some_and(|at| now < at);
+        match wake.strip(&text) {
+            Some("") => {
+                microphone.armed = Some(now + WAKE_WINDOW);
+                self.partial(String::new());
+                None
+            }
+            Some(command) => Some(command.to_owned()),
+            None if armed => Some(text),
+            None => {
+                tracing::debug!("Ignored speech without the wake word");
+                None
+            }
+        }
     }
 }
 

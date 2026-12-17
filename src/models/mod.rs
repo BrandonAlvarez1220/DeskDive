@@ -205,6 +205,8 @@ pub struct RoutingConfig {
     /// Optional character for the brain's replies.
     #[serde(default)]
     pub persona: persona::PersonaConfig,
+    /// Optional wake word: voice is ignored until the user says it.
+    pub wake: Option<crate::wake::WakeConfig>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

@@ -21,6 +21,7 @@ mod doctor;
 #[cfg(target_os = "linux")]
 mod headless;
 mod interactive;
+mod wake_cli;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 
@@ -112,6 +113,19 @@ enum Command {
         #[arg(long)]
         headless: bool,
     },
+    /// Record or test the wake word from the [wake] section of --config.
+    ///
+    /// With a wake word, voice is ignored, and no audio leaves this machine,
+    /// until the phrase is heard. Matching runs locally against your own
+    /// recordings of the phrase.
+    #[command(after_help = examples!(
+        "wake record --config personas/miss-minutes.toml",
+        "wake test --config personas/miss-minutes.toml"
+    ))]
+    Wake {
+        #[command(subcommand)]
+        action: WakeAction,
+    },
     /// Register this executable's KDE desktop entry for KWin Wayland permissions.
     #[cfg(all(target_os = "linux", feature = "wayland"))]
     #[command(after_help = examples!("register", "register --overwrite"))]
@@ -120,6 +134,18 @@ enum Command {
         #[arg(long)]
         overwrite: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum WakeAction {
+    /// Record the phrase a few times into the [wake] samples folder.
+    Record {
+        /// How many takes to record. Three to five work well.
+        #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=10))]
+        count: u8,
+    },
+    /// Listen and show how close each utterance comes to the recordings.
+    Test,
 }
 
 fn hud_scale(value: &str) -> Result<f32, &'static str> {
@@ -148,6 +174,7 @@ impl Cli {
             Command::Run { headless, .. } => !headless,
             Command::Doctor { .. } => true,
             Command::Bench { gui, .. } => gui,
+            Command::Wake { .. } => false,
             #[cfg(all(target_os = "linux", feature = "wayland"))]
             Command::Register { .. } => false,
         }
@@ -182,6 +209,7 @@ async fn session(
     sound: bool,
     hud: overlay::HudOptions,
     avatar: Option<overlay::AvatarConfig>,
+    wake: Option<Arc<deskdive::wake::WakeWord>>,
 ) -> Result<ControlHandle, Error> {
     let overlay: Arc<dyn Overlay> = if headless {
         Arc::new(overlay::NoopOverlay)
@@ -194,7 +222,11 @@ async fn session(
         } else {
             None
         };
-    Ok(control::start_control(Default::default(), desktop, overlay, audio, models).await?)
+    let config = control::ControlConfig {
+        wake,
+        ..Default::default()
+    };
+    Ok(control::start_control(config, desktop, overlay, audio, models).await?)
 }
 
 /// A missing or broken sprite folder disables the companion, never the session.
@@ -411,6 +443,13 @@ async fn execute(cli: Cli) -> Result<(), Error> {
     if let Command::Doctor { json } = cli.command {
         return doctor::run(cli.routes(), json, cli.hud_options()).await;
     }
+    if let Command::Wake { action } = &cli.command {
+        let config = cli.routes()?;
+        return match action {
+            WakeAction::Record { count } => wake_cli::record(&config, *count).await,
+            WakeAction::Test => wake_cli::test(&config).await,
+        };
+    }
     let config = cli.routes()?;
     let models = routing::build_models(&config)?;
     #[cfg(target_os = "linux")]
@@ -430,14 +469,26 @@ async fn execute(cli: Cli) -> Result<(), Error> {
                     "No brain selected. Set DEEPSEEK_API_KEY or GEMINI_API_KEY, or choose a profile with --config."
                 );
             }
-            let control = session(desktop, models, headless, !text_only, hud, avatar).await?;
+            let wake = wake_cli::for_session(&config, &models, !text_only)?;
+            let control = session(desktop, models, headless, !text_only, hud, avatar, wake).await?;
             let result = interactive::run(&control, prompt).await;
             control.stop().await?;
             result?;
         }
         Command::Bench { output, gui, json } => {
             let control = if gui {
-                Some(session(desktop.clone(), models.clone(), false, false, hud, None).await?)
+                Some(
+                    session(
+                        desktop.clone(),
+                        models.clone(),
+                        false,
+                        false,
+                        hud,
+                        None,
+                        None,
+                    )
+                    .await?,
+                )
             } else {
                 None
             };
@@ -457,13 +508,13 @@ async fn execute(cli: Cli) -> Result<(), Error> {
         }
         Command::Mcp { headless, .. } => {
             let headless = headless || !desktop.capabilities().capture;
-            let control = session(desktop, models, headless, false, hud, avatar).await?;
+            let control = session(desktop, models, headless, false, hud, avatar, None).await?;
             tracing::info!("MCP ready on standard I/O");
             let result = mcp::serve_stdio(control.clone()).await;
             control.stop().await?;
             result?;
         }
-        Command::Doctor { .. } => unreachable!(),
+        Command::Doctor { .. } | Command::Wake { .. } => unreachable!(),
         #[cfg(all(target_os = "linux", feature = "wayland"))]
         Command::Register { .. } => unreachable!(),
     }

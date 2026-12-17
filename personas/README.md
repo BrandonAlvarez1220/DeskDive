@@ -98,6 +98,29 @@ Para ver todas las animaciones sin Windows:
 cargo run --release --example avatar_preview -- personas/miss-minutes frames/
 ```
 
+## Palabra de activación: "Miss Minutes"
+
+Con `[wake]` en el TOML, DeskDive ignora el micrófono hasta que dices el nombre. Hasta entonces **ningún audio sale de tu computadora**: la comparación es local.
+
+```sh
+deskdive wake record --config personas/miss-minutes.toml   # 3 tomas de tu voz
+deskdive wake test   --config personas/miss-minutes.toml   # distancias en vivo
+deskdive run         --config personas/miss-minutes.toml
+```
+
+- Di "Miss Minutes, abre Spotify" de corrido: el cerebro recibe la frase completa, nombre incluido. La conversación sigue abierta sin repetir el nombre hasta que la tarea termina.
+- Mientras ella habla no escucha su propio nombre (evita despertarse sola).
+- Con un modelo que transcribe a texto (`openai-transcription`), basta `phrase`: se acepta "Miss Minutes, …", errores leves de transcripción ("Mis Minutos", "Misminutes") y el nombre solo seguido del comando en los 8 s siguientes. Con una tarea en curso, las correcciones habladas no necesitan el nombre.
+- Si falta lo necesario (grabaciones para Gemini Live, frase para transcriptores), DeskDive no arranca en lugar de abrir el micrófono sin avisar.
+
+**Cómo funciona.** Es el método clásico de palabra de activación personal (Raven de Rhasspy, Snowboy):
+
+1. Cada grabación se recorta al habla y se convierte en una secuencia de **MFCC**: por cada 25 ms, el espectro (FFT) agrupado en 26 bandas de la escala mel (como oye el oído), en logaritmo y comprimido con una DCT a 12 coeficientes; más sus **deltas** (cómo cambian).
+2. Se resta la media de cada coeficiente (**CMN**), que quita la "coloración" del micrófono y la habitación.
+3. Cada 100 ms, si hay voz, los últimos ~0,7 s se comparan con cada grabación usando **DTW** (alineamiento temporal dinámico), que empareja los sonidos aunque hables más rápido o más lento. Si la distancia queda bajo `threshold`, despierta.
+
+`threshold` es el compromiso entre falsos despertares y nombres no oídos: usa `wake test`, di el nombre y otras frases, y ponlo entre ambos grupos de números. Grabar 4–5 tomas en distintos tonos y distancias del micrófono lo hace más robusto.
+
 ## Nota
 
 Miss Minutes es un personaje de Marvel/Disney. Este archivo es una persona de fans para uso personal: no incluye imágenes ni diálogos de la serie.

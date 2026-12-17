@@ -82,13 +82,18 @@ pub fn config() -> ControlConfig {
         review_timeout: Duration::from_secs(10),
         model_timeout: Duration::from_secs(30),
         capture: CaptureRequest::default(),
+        wake: None,
     }
 }
 
 impl Harness {
     pub async fn start(self: &Arc<Self>) -> ControlHandle {
+        self.start_with(config()).await
+    }
+
+    pub async fn start_with(self: &Arc<Self>, config: ControlConfig) -> ControlHandle {
         start_control(
-            config(),
+            config,
             self.clone(),
             self.clone(),
             Some(self.clone()),
