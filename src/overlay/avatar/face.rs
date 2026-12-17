@@ -14,6 +14,8 @@ pub(super) struct RigConfig {
     #[serde(default)]
     pub eyes: Vec<[u32; 4]>,
     pub mouth: Option<[u32; 4]>,
+    pub arm: Option<super::body::ArmConfig>,
+    pub clock: Option<super::body::ClockConfig>,
 }
 
 /// How the face should look in one frame.
@@ -588,6 +590,7 @@ mod tests {
         RigConfig {
             eyes: vec![[6, 4, 30, 38]],
             mouth: Some([18, 42, 42, 52]),
+            ..RigConfig::default()
         }
     }
 

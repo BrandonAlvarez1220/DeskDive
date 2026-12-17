@@ -12,8 +12,10 @@ use tokio::time::Instant;
 
 use super::{HudPhase, OverlayError, PillState};
 
+mod body;
 mod face;
 use crate::desktop::Rect;
+use body::{Body, DIAL};
 use face::{Face, Pose, RigConfig};
 
 /// Logical pixels; physical size multiplies by the display scale.
@@ -89,6 +91,8 @@ pub struct AvatarSprites {
     sprites: Vec<(Mood, Pixmap)>,
     /// Eyes and mouth rigged on the idle sprite, when `rig.toml` names them.
     face: Option<Face>,
+    /// Arm and clock hands rigged on the idle sprite.
+    body: Option<Body>,
 }
 
 impl AvatarSprites {
@@ -125,12 +129,15 @@ impl AvatarSprites {
             .map_err(|e| OverlayError::Unavailable(format!("rig.toml: {}", e.message())))?;
         let idle = self.get(Mood::Idle);
         let ratio = idle.width() as f32 / original_width.max(1) as f32;
-        self.face = Face::detect(idle, &config, ratio);
-        if self.face.is_none() && (!config.eyes.is_empty() || config.mouth.is_some()) {
+        let face = Face::detect(idle, &config, ratio);
+        if face.is_none() && (!config.eyes.is_empty() || config.mouth.is_some()) {
             return Err(OverlayError::Unavailable(
                 "rig.toml boxes do not contain eyes or a mouth".into(),
             ));
         }
+        let body = Body::detect(idle, config.arm.as_ref(), config.clock.as_ref(), ratio)
+            .map_err(OverlayError::Unavailable)?;
+        (self.face, self.body) = (face, body);
         Ok(())
     }
 
@@ -156,6 +163,7 @@ impl AvatarSprites {
             .then_some(Self {
                 sprites,
                 face: None,
+                body: None,
             })
     }
 
@@ -223,6 +231,12 @@ struct Life {
     focus: Option<(f32, f32)>,
     mouth: f32,
     voice_at: Option<Instant>,
+    /// Arm turn in degrees before the per-mood gesture is added.
+    arm: f32,
+    /// The drawn arm's own direction, to aim the finger from.
+    arm_rest: Option<f32>,
+    /// How far the clock hands run ahead of the real time, in seconds.
+    clock: f32,
 }
 
 const BLINK_MS: f32 = 170.;
@@ -246,6 +260,9 @@ impl Life {
             focus: None,
             mouth: 0.,
             voice_at: None,
+            arm: 0.,
+            arm_rest: None,
+            clock: 0.,
         }
     }
 
@@ -301,6 +318,36 @@ impl Life {
         let k = (dt * 16.).min(1.);
         self.gaze.0 += (goal.0 - self.gaze.0) * k;
         self.gaze.1 += (goal.1 - self.gaze.1) * k;
+
+        // The arm settles into each mood's stance; acting, it points at the work.
+        let aim = self
+            .focus
+            .filter(|(x, y)| x.hypot(*y) > 0.2)
+            .zip(self.arm_rest)
+            .map(|(dir, rest)| turn(dir.1.atan2(dir.0).to_degrees() - rest).clamp(-70., 40.));
+        let stance = match (mood, aim) {
+            (Mood::Acting, Some(aim)) => aim,
+            (Mood::Listening, _) => 14.,
+            (Mood::Thinking, _) => 6.,
+            (Mood::Celebrating, _) => 8.,
+            (Mood::Paused, _) => -12.,
+            _ => 0.,
+        };
+        self.arm += (stance - self.arm) * (dt * 7.).min(1.);
+
+        // Time flies while she thinks and works, stops while paused, and the
+        // hands unwind back to the real time once she rests.
+        match mood {
+            Mood::Thinking => self.clock += dt * 900.,
+            Mood::Acting => self.clock += dt * 300.,
+            Mood::Celebrating => self.clock += dt * 3_600.,
+            Mood::Paused => self.clock -= dt,
+            Mood::Idle => {
+                self.clock = (self.clock + DIAL / 2.).rem_euclid(DIAL) - DIAL / 2.;
+                self.clock -= self.clock * (dt * 1.5).min(1.);
+            }
+            Mood::Listening | Mood::Reviewing => {}
+        }
     }
 
     /// `level` is the RMS of the voice reaching the speakers, from 0 to 1.
@@ -347,6 +394,11 @@ impl Life {
     }
 }
 
+/// An angle in degrees folded into -180..180.
+fn turn(degrees: f32) -> f32 {
+    (degrees + 180.).rem_euclid(360.) - 180.
+}
+
 /// Where the sprite's feet rest, in canvas pixels, and how tall it stands.
 struct Stage {
     width: f32,
@@ -357,13 +409,20 @@ struct Stage {
 
 impl Avatar {
     pub fn new(config: AvatarConfig, now: Instant) -> Self {
+        let arm_rest = |config: &AvatarConfig| {
+            let body = config.sprites.body.as_ref()?;
+            body.arm.as_ref().map(|arm| arm.rest)
+        };
         Self {
+            life: Life {
+                arm_rest: arm_rest(&config),
+                ..Life::new(now)
+            },
             config,
             mood: Mood::Idle,
             mood_since: now,
             born: now,
             celebrate_until: None,
-            life: Life::new(now),
         }
     }
 
@@ -407,12 +466,14 @@ impl Avatar {
 
     fn stage(&self, scale: f32) -> Stage {
         let tall = self.config.height as f32 * scale;
-        let width = (tall * self.config.sprites.aspect() * 1.25).max(tall * 1.35);
+        let base = (tall * self.config.sprites.aspect() * 1.25).max(tall * 1.35);
+        // Extra room on the left, where the arm reaches to point at the screen.
+        let width = base + tall * 0.2;
         let height = tall * 1.5;
         Stage {
             width: width.ceil(),
             height: height.ceil(),
-            feet: (width * 0.42, height - tall * 0.08),
+            feet: (width - base * 0.58, height - tall * 0.08),
             tall,
         }
     }
@@ -490,24 +551,52 @@ impl Avatar {
 
         let sprites = &self.config.sprites;
         let sprite = sprites.get(self.mood);
-        // The face is rigged on the idle drawing; other moods keep their own art.
+        // The rig is drawn on the idle art; other moods keep their own pictures.
+        let idle = std::ptr::eq(sprite, sprites.get(Mood::Idle));
+        let body = sprites.body.as_ref().filter(|_| idle);
+        let mut base = body.map(|body| body.stripped.clone());
+        if let (Some(base), Some(clock)) = (&mut base, body.and_then(|b| b.clock.as_ref())) {
+            clock.draw(base, body::local_seconds() + self.life.clock);
+        }
+        let plain = base.as_ref().unwrap_or(sprite);
         let rigged = sprites
             .face
             .as_ref()
-            .filter(|_| std::ptr::eq(sprite, sprites.get(Mood::Idle)))
-            .map(|face| face.draw(sprite, self.life.pose(self.mood, now)));
-        let sprite = rigged.as_ref().unwrap_or(sprite);
+            .filter(|_| idle)
+            .map(|face| face.draw(plain, self.life.pose(self.mood, now)));
+        let sprite = rigged.as_ref().unwrap_or(plain);
+        let arm = body.and_then(|b| b.arm.as_ref());
         let fit = h / sprite.height() as f32;
         let transform = Transform::from_translate(stage.feet.0, stage.feet.1 - lift)
             .pre_rotate(rot)
             .pre_scale(fit * sx * grow, fit * sy * grow)
             .pre_translate(-(sprite.width() as f32) / 2., -(sprite.height() as f32));
+        let opacity = opacity * entrance.clamp(0., 1.);
+        if let Some(arm) = arm {
+            let ramp = (t / 0.35).min(1.);
+            let gesture = match self.mood {
+                Mood::Idle => 4. * wave(1. / 3.4),
+                Mood::Listening => 3. * wave(1.3),
+                Mood::Thinking => 5. * wave(1.6).abs(),
+                Mood::Acting if self.life.focus.is_some() => 3. * wave(3.),
+                Mood::Acting => 9. * wave(2.4),
+                Mood::Reviewing => 11. * wave(2.2),
+                Mood::Celebrating => 24. * (2. * PI * t * 2.2).sin(),
+                Mood::Paused => 1.5 * wave(0.25),
+            };
+            arm.draw(
+                &mut canvas,
+                transform,
+                self.life.arm + gesture * ramp,
+                opacity,
+            );
+        }
         canvas.draw_pixmap(
             0,
             0,
             sprite.as_ref(),
             &PixmapPaint {
-                opacity: opacity * entrance.clamp(0., 1.),
+                opacity,
                 quality: FilterQuality::Bicubic,
                 ..Default::default()
             },

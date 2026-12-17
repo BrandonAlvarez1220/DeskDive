@@ -62,8 +62,26 @@ mouth = [113, 126, 167, 145]
 - **Parpadeo**: cada 2–6 s, a veces doble, y al cambiar de estado. Los párpados toman el degradado de la piel que rodea al ojo.
 - **Mirada**: saltos de mirada en reposo; arriba a un lado al pensar; hacia el punto exacto de cada clic, objetivo o arrastre cuando actúa, y hacia el botón pendiente en `Reviewing`. Ojos entrecerrados en pausa.
 - **Boca**: se abre con el volumen real de la voz que suena por los altavoces (RMS de la salida de audio), con ataque rápido y cierre más lento, como una mandíbula. En silencio vuelve la sonrisa original.
-- Sólo se anima la cara sobre `idle.png`; los otros PNG por estado se muestran tal cual.
-- Si una caja no contiene un ojo o una boca reconocibles, el compañero se desactiva con un aviso en vez de dibujar algo raro.
+### Brazo y manecillas
+
+Dos secciones más en el mismo `rig.toml`:
+
+```toml
+[arm]
+area = [0, 0, 62, 108]     # caja del brazo levantado
+pivot = [52, 92]           # hombro, escondido detrás del cuerpo
+body = [150, 105, 101]     # círculo del cuerpo: x, y, radio
+
+[clock]
+center = [145, 98]         # eje de las manecillas
+radius = 78                # cara donde pueden dibujarse
+```
+
+- **Brazo**: todo lo que hay en la caja fuera del círculo del cuerpo se separa en su propia capa y gira desde el hombro; el cuerpo tapa la articulación. Se mece en reposo, se acerca a la cabeza al escuchar, golpetea al pensar, **apunta hacia donde DeskDive hace clic** al actuar, mueve el dedo ("ajá") esperando tu Confirm y saluda al celebrar.
+- **Manecillas**: marcan la **hora local real**. Corren rápido al pensar y actuar, giran como locas al celebrar, se congelan en pausa y regresan desenrollándose a la hora real al terminar. Sólo se pintan sobre piel, así que pasan por debajo de ojos, boca y marcas.
+
+- El rig sólo se aplica a `idle.png`; los otros PNG por estado se muestran tal cual.
+- Si una caja no contiene lo que dice (ojo, boca, brazo o piel para las manecillas), el compañero se desactiva con un aviso en vez de dibujar algo raro.
 
 Para ver todas las animaciones sin Windows:
 
