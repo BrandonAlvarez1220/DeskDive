@@ -1,0 +1,18 @@
+# Miss Minutes with Claude Code: Claude Code is the brain, DeskDive gives it
+# the desktop and shows the companion. No API keys, no microphone.
+#
+# Register once (use the absolute paths of your deskdive executable and of
+# this file):
+#   claude mcp add --scope user --transport stdio deskdive -- <deskdive> mcp --config <this file>
+# Then give Claude Code her personality with the output style in
+# miss-minutes.output-style.md (see README.md in this folder).
+[routing]
+speech = "disabled"
+brain = "disabled"
+motor = "direct"
+verify = "os"
+
+[persona]
+# Desktop companion (Windows): idle.png and rig.toml live in this folder.
+avatar = "miss-minutes"
+avatar_size = 160

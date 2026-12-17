@@ -160,3 +160,25 @@ fn shipped_miss_minutes_config_loads() {
         assert!(config.profiles.contains_key(name), "{name}");
     }
 }
+
+#[test]
+fn shipped_claude_code_config_loads_without_a_voice() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/personas/miss-minutes-claude.toml"
+    );
+    let config = RoutingConfig::from_file(path).unwrap();
+    let persona = config.persona.resolve().unwrap();
+    assert!(persona.instructions().is_none());
+    assert!(config.wake.is_none());
+    assert!(
+        config
+            .persona
+            .avatar
+            .unwrap()
+            .ends_with("personas/miss-minutes")
+    );
+    let style = include_str!("../personas/miss-minutes.output-style.md");
+    assert!(style.starts_with("---\nname: Miss Minutes\n"));
+    assert!(style.contains("keep-coding-instructions: true"));
+}

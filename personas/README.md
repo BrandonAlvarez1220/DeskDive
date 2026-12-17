@@ -121,6 +121,27 @@ deskdive run         --config personas/miss-minutes.toml
 
 `threshold` es el compromiso entre falsos despertares y nombres no oídos: usa `wake test`, di el nombre y otras frases, y ponlo entre ambos grupos de números. Grabar 4–5 tomas en distintos tonos y distancias del micrófono lo hace más robusto.
 
+## Con Claude Code (sin API keys)
+
+En este modo **Claude Code es el cerebro**: DeskDive sólo le presta el escritorio (captura, clics, teclado) como servidor MCP y muestra a Miss Minutes en pantalla. No hay voz ni Gemini: le escribes a Claude Code.
+
+1. Registra el servidor una vez (rutas absolutas):
+
+   ```powershell
+   claude mcp add --scope user --transport stdio deskdive -- C:\DeskDive\deskdive.exe mcp --config C:\DeskDive\personas\miss-minutes-claude.toml
+   ```
+
+2. Copia la personalidad como *output style* de Claude Code:
+
+   ```powershell
+   mkdir $env:USERPROFILE\.claude\output-styles -Force
+   copy C:\DeskDive\personas\miss-minutes.output-style.md $env:USERPROFILE\.claude\output-styles\
+   ```
+
+3. Reinicia Claude Code (los estilos se leen al arrancar) y actívalo con `/output-style` → *Miss Minutes*, o pon `"outputStyle": "Miss Minutes"` en `%USERPROFILE%\.claude\settings.json` para que quede siempre.
+
+**Por qué dos piezas.** Un servidor MCP sólo ofrece herramientas; no puede cambiar cómo habla el modelo que lo usa. Por eso `miss-minutes-claude.toml` (sin `prompt`) da el cuerpo y el escritorio, y el *output style* — que Claude Code añade a su propio system prompt — da la voz. Con `keep-coding-instructions: true` conserva sus instrucciones de programación: la personalidad cambia el tono, no la calidad técnica.
+
 ## Nota
 
 Miss Minutes es un personaje de Marvel/Disney. Este archivo es una persona de fans para uso personal: no incluye imágenes ni diálogos de la serie.
