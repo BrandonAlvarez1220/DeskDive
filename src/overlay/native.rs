@@ -535,20 +535,27 @@ impl<S: Surfaces> Hud<S> {
             self.scene.as_ref().map(|scene| &scene.pill),
             self.animation.phase(),
         );
-        avatar.observe(mood, now);
-        if self.hidden != 0 {
-            return Ok(());
-        }
         let scale = match &self.layout {
             Some(layout) => layout.scale,
             None => self.windows.pill_scale()?,
         };
+        let bounds = super::avatar::place(self.windows.avatar_dock()?, avatar.size(scale), scale);
+        let reviewing = self
+            .scene
+            .as_ref()
+            .is_some_and(|scene| matches!(scene.pill, PillState::Reviewing(_)));
+        let focus = if reviewing {
+            self.context.review_target.map(|t| t.point)
+        } else {
+            self.animation.focus()
+        };
+        avatar.focus(focus.map(|point| look_toward(bounds, point, scale)));
+        avatar.hear(crate::audio::voice_level(), now);
+        avatar.observe(mood, now);
+        if self.hidden != 0 {
+            return Ok(());
+        }
         let frame = avatar.frame(now, scale);
-        let bounds = super::avatar::place(
-            self.windows.avatar_dock()?,
-            (frame.width(), frame.height()),
-            scale,
-        );
         self.windows.draw_avatar(&frame, bounds)
     }
 
@@ -1100,4 +1107,20 @@ impl<S: Surfaces> Hud<S> {
         }
         Ok(())
     }
+}
+
+/// Gaze direction from the companion's face toward a screen point: a unit
+/// vector shortened for points close by, so nearby targets get a glance.
+fn look_toward(bounds: Rect, point: (i32, i32), scale: f32) -> (f32, f32) {
+    let eyes = (
+        bounds.x as f32 + bounds.width as f32 * 0.42,
+        bounds.y as f32 + bounds.height as f32 * 0.4,
+    );
+    let (dx, dy) = (point.0 as f32 - eyes.0, point.1 as f32 - eyes.1);
+    let distance = dx.hypot(dy);
+    if distance < 1. {
+        return (0., 0.);
+    }
+    let reach = (distance / (300. * scale.max(0.5))).min(1.);
+    (dx / distance * reach, dy / distance * reach)
 }

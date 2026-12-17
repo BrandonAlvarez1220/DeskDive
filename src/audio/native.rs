@@ -239,6 +239,7 @@ fn output<T: SizedSample + FromSample<f32>>(
         move |data: &mut [T], info| {
             let mut played = 0;
             let mut completed = 0;
+            let mut energy = 0f32;
             // CPAL pre-fills the remainder with silence on underrun.
             'frames: for frame in data.chunks_exact_mut(usize::from(config.channels)) {
                 while samples.is_empty() {
@@ -252,12 +253,19 @@ fn output<T: SizedSample + FromSample<f32>>(
                         completed += 1;
                     }
                 }
-                frame.fill(T::from_sample(samples.pop_front().unwrap()));
+                let sample = samples.pop_front().unwrap();
+                energy += sample * sample;
+                frame.fill(T::from_sample(sample));
                 played += 1;
                 if samples.is_empty() {
                     completed += 1;
                 }
             }
+            super::publish_voice_level(if played > 0 {
+                (energy / played as f32).sqrt()
+            } else {
+                0.
+            });
             if played > 0 {
                 let duration =
                     Duration::from_secs_f64(f64::from(played) / f64::from(config.sample_rate));

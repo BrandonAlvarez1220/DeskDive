@@ -49,6 +49,22 @@ Con `avatar = "<carpeta>"` en `[persona]`, el personaje aparece en la esquina in
 - Si la carpeta falta o no tiene `idle.png`, DeskDive sigue funcionando sin el compañero.
 - `personas/*/` está en `.gitignore`: el arte del personaje se queda en tu máquina.
 
+### Ojos y boca vivos (`rig.toml`)
+
+Un `rig.toml` opcional en la carpeta del avatar señala, en píxeles de `idle.png` original, dónde están los ojos y la boca. DeskDive no recorta nada: busca dentro de cada caja el blanco del ojo y la boca dibujados, los repinta y los anima.
+
+```toml
+# [izquierda, arriba, derecha, abajo]
+eyes = [[86, 44, 132, 112], [156, 46, 205, 116]]
+mouth = [113, 126, 167, 145]
+```
+
+- **Parpadeo**: cada 2–6 s, a veces doble, y al cambiar de estado. Los párpados toman el degradado de la piel que rodea al ojo.
+- **Mirada**: saltos de mirada en reposo; arriba a un lado al pensar; hacia el punto exacto de cada clic, objetivo o arrastre cuando actúa, y hacia el botón pendiente en `Reviewing`. Ojos entrecerrados en pausa.
+- **Boca**: se abre con el volumen real de la voz que suena por los altavoces (RMS de la salida de audio), con ataque rápido y cierre más lento, como una mandíbula. En silencio vuelve la sonrisa original.
+- Sólo se anima la cara sobre `idle.png`; los otros PNG por estado se muestran tal cual.
+- Si una caja no contiene un ojo o una boca reconocibles, el compañero se desactiva con un aviso en vez de dibujar algo raro.
+
 Para ver todas las animaciones sin Windows:
 
 ```sh

@@ -300,3 +300,11 @@ fn native_playback_maps_each_24k_sample_to_two_48k_frames() {
     }
     assert_eq!(samples, [-1.0, -1.0, 0.0, 0.0, 0.75, 0.75]);
 }
+
+#[test]
+fn voice_level_is_fresh_or_silent() {
+    super::publish_voice_level(0.3);
+    assert!((super::voice_level() - 0.3).abs() < 1e-6);
+    super::publish_voice_level(-1.);
+    assert_eq!(super::voice_level(), 0.);
+}

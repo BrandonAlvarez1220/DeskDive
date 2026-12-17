@@ -111,3 +111,18 @@ fn scene(pill: PillState) -> Scene {
         pill,
     }
 }
+
+#[test]
+fn companion_looks_toward_distant_targets_and_glances_at_near_ones() {
+    let bounds = Rect {
+        x: 1000,
+        y: 600,
+        width: 200,
+        height: 200,
+    };
+    let (x, y) = super::look_toward(bounds, (0, 680), 1.);
+    assert!((x + 1.).abs() < 1e-3 && y.abs() < 1e-3, "{x} {y}");
+    let (x, _) = super::look_toward(bounds, (934, 680), 1.);
+    assert!((x + 0.5).abs() < 1e-3, "{x}");
+    assert_eq!(super::look_toward(bounds, (1084, 680), 1.), (0., 0.));
+}

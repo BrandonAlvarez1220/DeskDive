@@ -111,6 +111,18 @@ impl Animation {
         self.phase.map(|(phase, _)| phase)
     }
 
+    /// The screen point the agent most recently aimed at, if any.
+    pub(super) fn focus(&self) -> Option<Point> {
+        let target = self.target.as_ref().map(|(t, at)| (t.point, *at));
+        let click = self.click;
+        let drag = self.drag.map(|(_, to, at)| (to, at));
+        [target, click, drag]
+            .into_iter()
+            .flatten()
+            .max_by_key(|(_, at)| *at)
+            .map(|(point, _)| point)
+    }
+
     pub(super) fn expire_phase(&mut self, now: Instant) -> bool {
         self.phase
             .take_if(|(_, at)| now.saturating_duration_since(*at) >= ACTION_TTL)

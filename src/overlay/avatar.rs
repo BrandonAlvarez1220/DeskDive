@@ -11,7 +11,10 @@ use tiny_skia::{
 use tokio::time::Instant;
 
 use super::{HudPhase, OverlayError, PillState};
+
+mod face;
 use crate::desktop::Rect;
+use face::{Face, Pose, RigConfig};
 
 /// Logical pixels; physical size multiplies by the display scale.
 pub const DEFAULT_HEIGHT: u32 = 160;
@@ -84,11 +87,14 @@ impl Mood {
 /// Premultiplied sprites; `idle` is required and stands in for any other mood.
 pub struct AvatarSprites {
     sprites: Vec<(Mood, Pixmap)>,
+    /// Eyes and mouth rigged on the idle sprite, when `rig.toml` names them.
+    face: Option<Face>,
 }
 
 impl AvatarSprites {
     pub fn load(dir: &Path) -> Result<Self, OverlayError> {
         let mut sprites = Vec::new();
+        let mut idle_width = 0;
         for mood in Mood::ALL {
             let path = dir.join(format!("{}.png", mood.file()));
             if !path.is_file() {
@@ -96,10 +102,43 @@ impl AvatarSprites {
             }
             let image = image::open(&path)
                 .map_err(|e| OverlayError::Unavailable(format!("{}: {e}", path.display())))?;
+            if mood == Mood::Idle {
+                idle_width = image.width();
+            }
             sprites.push((mood, premultiply(image.into_rgba8())?));
         }
-        Self::new(sprites)
-            .ok_or_else(|| OverlayError::Unavailable(format!("{} has no idle.png", dir.display())))
+        let mut loaded = Self::new(sprites).ok_or_else(|| {
+            OverlayError::Unavailable(format!("{} has no idle.png", dir.display()))
+        })?;
+        let rig = dir.join("rig.toml");
+        if rig.is_file() {
+            let source = std::fs::read_to_string(&rig)
+                .map_err(|e| OverlayError::Unavailable(format!("{}: {e}", rig.display())))?;
+            loaded.rig(&source, idle_width)?;
+        }
+        Ok(loaded)
+    }
+
+    /// Rig the idle sprite from `rig.toml` text, in the original image's pixels.
+    pub fn rig(&mut self, source: &str, original_width: u32) -> Result<(), OverlayError> {
+        let config: RigConfig = toml::from_str(source)
+            .map_err(|e| OverlayError::Unavailable(format!("rig.toml: {}", e.message())))?;
+        let idle = self.get(Mood::Idle);
+        let ratio = idle.width() as f32 / original_width.max(1) as f32;
+        self.face = Face::detect(idle, &config, ratio);
+        if self.face.is_none() && (!config.eyes.is_empty() || config.mouth.is_some()) {
+            return Err(OverlayError::Unavailable(
+                "rig.toml boxes do not contain eyes or a mouth".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Rigged eyes and whether a mouth is rigged.
+    pub fn face_parts(&self) -> (usize, bool) {
+        self.face
+            .as_ref()
+            .map_or((0, false), |f| (f.eyes(), f.has_mouth()))
     }
 
     pub fn from_images(images: impl IntoIterator<Item = (Mood, RgbaImage)>) -> Option<Self> {
@@ -114,7 +153,10 @@ impl AvatarSprites {
         sprites
             .iter()
             .any(|(m, _)| *m == Mood::Idle)
-            .then_some(Self { sprites })
+            .then_some(Self {
+                sprites,
+                face: None,
+            })
     }
 
     fn get(&self, mood: Mood) -> &Pixmap {
@@ -166,6 +208,143 @@ pub struct Avatar {
     mood_since: Instant,
     born: Instant,
     celebrate_until: Option<Instant>,
+    life: Life,
+}
+
+/// Small involuntary motions: blinks, glances and speech.
+struct Life {
+    rng: u64,
+    last: Instant,
+    blink_at: Instant,
+    double_blink: bool,
+    gaze: (f32, f32),
+    glance: (f32, f32),
+    next_glance: Instant,
+    focus: Option<(f32, f32)>,
+    mouth: f32,
+    voice_at: Option<Instant>,
+}
+
+const BLINK_MS: f32 = 170.;
+const SECOND_BLINK: Duration = Duration::from_millis(230);
+const VOICE_FLOOR: f32 = 0.012;
+const VOICE_HOLD: Duration = Duration::from_millis(350);
+
+impl Life {
+    fn new(now: Instant) -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0x9e37_79b9, |d| d.as_nanos() as u64);
+        Self {
+            rng: seed | 1,
+            last: now,
+            blink_at: now + Duration::from_millis(1_200),
+            double_blink: false,
+            gaze: (0., 0.),
+            glance: (0., 0.),
+            next_glance: now,
+            focus: None,
+            mouth: 0.,
+            voice_at: None,
+        }
+    }
+
+    /// xorshift64: plenty for twitches, no dependency.
+    fn random(&mut self) -> f32 {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        (x >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    fn after(&mut self, now: Instant, from: f32, to: f32) -> Instant {
+        now + Duration::from_secs_f32(from + (to - from) * self.random())
+    }
+
+    fn advance(&mut self, mood: Mood, changed: bool, now: Instant) {
+        let dt = now
+            .saturating_duration_since(self.last)
+            .as_secs_f32()
+            .min(0.2);
+        self.last = now;
+
+        // People blink every 2-6 s, sometimes twice, and often on a change of thought.
+        if changed && self.random() < 0.5 {
+            self.blink_at = now + Duration::from_millis(60);
+            self.double_blink = false;
+        } else if now >= self.blink_at + Duration::from_millis(600) {
+            self.blink_at = self.after(now, 1.8, 5.8);
+            self.double_blink = self.random() < 0.2;
+        }
+
+        // Eyes jump between fixations (saccades) instead of drifting.
+        if now >= self.next_glance {
+            self.glance = if self.random() < 0.35 {
+                (-0.15, -0.1)
+            } else {
+                (self.random() * 1.6 - 0.8, self.random() * 1.1 - 0.6)
+            };
+            self.next_glance = self.after(now, 0.8, 3.2);
+        }
+        let (gx, gy) = self.glance;
+        let goal = match (mood, self.focus) {
+            (Mood::Acting | Mood::Reviewing, Some(dir)) => dir,
+            (Mood::Acting | Mood::Reviewing, None) => (-0.6, -0.5),
+            (Mood::Thinking, _) => (-0.45 + gx * 0.25, -0.85 + gy * 0.15),
+            (Mood::Listening, _) => (-0.3 + gx * 0.1, -0.15),
+            (Mood::Celebrating, _) => (0., -0.2),
+            (Mood::Paused, _) => (0.1, 0.7),
+            (Mood::Idle, _) => (gx, gy),
+        };
+        let k = (dt * 16.).min(1.);
+        self.gaze.0 += (goal.0 - self.gaze.0) * k;
+        self.gaze.1 += (goal.1 - self.gaze.1) * k;
+    }
+
+    /// `level` is the RMS of the voice reaching the speakers, from 0 to 1.
+    fn hear(&mut self, level: f32, now: Instant) {
+        let open = ((level - VOICE_FLOOR) / 0.1).clamp(0., 1.).powf(0.7);
+        if level > VOICE_FLOOR {
+            self.voice_at = Some(now);
+        }
+        // Open fast, close a little slower, like a jaw.
+        let rate = if open > self.mouth { 0.7 } else { 0.45 };
+        self.mouth += (open - self.mouth) * rate;
+    }
+
+    fn pose(&self, mood: Mood, now: Instant) -> Pose {
+        let blink = |start: Instant| {
+            if now < start {
+                return 0.;
+            }
+            let ms = now.saturating_duration_since(start).as_secs_f32() * 1_000.;
+            match ms {
+                t if t < 60. => t / 60.,
+                t if t < 100. => 1.,
+                t if t < BLINK_MS => (BLINK_MS - t) / (BLINK_MS - 100.),
+                _ => 0.,
+            }
+        };
+        let mut lids = blink(self.blink_at);
+        if self.double_blink {
+            lids = lids.max(blink(self.blink_at + SECOND_BLINK));
+        }
+        let rest = match mood {
+            Mood::Paused => 0.45,
+            Mood::Thinking => 0.12,
+            _ => 0.,
+        };
+        let talking = self
+            .voice_at
+            .is_some_and(|at| now.saturating_duration_since(at) < VOICE_HOLD);
+        Pose {
+            gaze: self.gaze,
+            lids: lids.max(rest),
+            mouth: talking.then_some(self.mouth),
+        }
+    }
 }
 
 /// Where the sprite's feet rest, in canvas pixels, and how tall it stands.
@@ -184,7 +363,18 @@ impl Avatar {
             mood_since: now,
             born: now,
             celebrate_until: None,
+            life: Life::new(now),
         }
+    }
+
+    /// Direction toward what the agent is working on, from -1 to 1 per axis.
+    pub fn focus(&mut self, direction: Option<(f32, f32)>) {
+        self.life.focus = direction;
+    }
+
+    /// Loudness of the assistant's voice as it plays, for lip sync.
+    pub fn hear(&mut self, level: f32, now: Instant) {
+        self.life.hear(level, now);
     }
 
     pub fn mood(&self) -> Mood {
@@ -207,10 +397,12 @@ impl Avatar {
             }
             target
         };
-        if next != self.mood {
+        let changed = next != self.mood;
+        if changed {
             self.mood = next;
             self.mood_since = now;
         }
+        self.life.advance(self.mood, changed, now);
     }
 
     fn stage(&self, scale: f32) -> Stage {
@@ -296,7 +488,15 @@ impl Avatar {
 
         shadow(&mut canvas, &stage, lift / h);
 
-        let sprite = self.config.sprites.get(self.mood);
+        let sprites = &self.config.sprites;
+        let sprite = sprites.get(self.mood);
+        // The face is rigged on the idle drawing; other moods keep their own art.
+        let rigged = sprites
+            .face
+            .as_ref()
+            .filter(|_| std::ptr::eq(sprite, sprites.get(Mood::Idle)))
+            .map(|face| face.draw(sprite, self.life.pose(self.mood, now)));
+        let sprite = rigged.as_ref().unwrap_or(sprite);
         let fit = h / sprite.height() as f32;
         let transform = Transform::from_translate(stage.feet.0, stage.feet.1 - lift)
             .pre_rotate(rot)
@@ -613,5 +813,58 @@ mod tests {
         };
         let r = place(dock, (200, 240), 1.);
         assert_eq!((r.x, r.y, r.width, r.height), (1704, 800, 200, 240));
+    }
+
+    #[test]
+    fn blinks_come_and_go() {
+        let start = Instant::now();
+        let mut life = Life::new(start);
+        let mut closed = 0;
+        let mut open = 0;
+        for step in 0..400 {
+            let now = start + Duration::from_millis(step * 20);
+            life.advance(Mood::Idle, false, now);
+            match life.pose(Mood::Idle, now).lids {
+                l if l > 0.95 => closed += 1,
+                0. => open += 1,
+                _ => {}
+            }
+        }
+        // Eight seconds hold at least one blink, but the eyes stay mostly open.
+        assert!(closed > 0, "never blinked");
+        assert!(open > 300, "eyes too often closed: {open}");
+        assert_eq!(life.pose(Mood::Paused, start).lids, 0.45);
+    }
+
+    #[test]
+    fn gaze_follows_the_work_and_voice_opens_the_mouth() {
+        let start = Instant::now();
+        let mut life = Life::new(start);
+        life.focus = Some((-1., 0.));
+        for step in 1..20 {
+            life.advance(
+                Mood::Acting,
+                false,
+                start + Duration::from_millis(step * 40),
+            );
+        }
+        assert!(
+            life.gaze.0 < -0.95 && life.gaze.1.abs() < 0.05,
+            "{:?}",
+            life.gaze
+        );
+
+        let now = start + Duration::from_secs(1);
+        assert_eq!(life.pose(Mood::Idle, now).mouth, None);
+        for _ in 0..6 {
+            life.hear(0.2, now);
+        }
+        let talking = life.pose(Mood::Idle, now).mouth.unwrap();
+        assert!(talking > 0.9, "{talking}");
+        for _ in 0..12 {
+            life.hear(0., now);
+        }
+        assert!(life.pose(Mood::Idle, now).mouth.unwrap() < 0.01);
+        assert_eq!(life.pose(Mood::Idle, now + VOICE_HOLD).mouth, None);
     }
 }
