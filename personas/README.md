@@ -100,7 +100,7 @@ cargo run --release --example avatar_preview -- personas/miss-minutes frames/
 
 ## Palabra de activación: "Miss Minutes"
 
-Con `[wake]` en el TOML, DeskDive ignora el micrófono hasta que dices el nombre. Hasta entonces **ningún audio sale de tu computadora**: la comparación es local.
+Con `[wake]` en el TOML, DeskDive ignora el micrófono hasta que dices el nombre. Con un cerebro que recibe audio crudo (Gemini Live, la config de Miss Minutes), **no se envía audio hasta entonces**: la comparación es local. Con un transcriptor (`openai-transcription`), el audio sí se le sigue enviando para convertirlo a texto; sólo se descartan los comandos sin el nombre.
 
 ```sh
 deskdive wake record --config personas/miss-minutes.toml   # 3 tomas de tu voz

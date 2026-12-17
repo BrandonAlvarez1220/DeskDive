@@ -23,8 +23,10 @@ voice = "Zephyr"
 avatar = "miss-minutes"
 avatar_size = 160
 
-# Wake word: the microphone is ignored, and no audio leaves your computer,
-# until you say "Miss Minutes". Record your voice once with
+# Wake word: the microphone is ignored until you say "Miss Minutes". With
+# brain = "live" no audio reaches Gemini until then: the match runs locally.
+# (A transcribing speech model would still hear everything.) Record your voice
+# once with
 #   deskdive wake record --config personas/miss-minutes.toml
 # and check the match with `deskdive wake test`. Remove this section for an
 # always-open microphone.

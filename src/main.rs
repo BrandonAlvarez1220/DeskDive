@@ -115,9 +115,10 @@ enum Command {
     },
     /// Record or test the wake word from the [wake] section of --config.
     ///
-    /// With a wake word, voice is ignored, and no audio leaves this machine,
-    /// until the phrase is heard. Matching runs locally against your own
-    /// recordings of the phrase.
+    /// With a wake word, voice is ignored until the phrase is heard. A brain
+    /// that hears raw audio (Gemini Live) receives none until then: matching
+    /// runs locally against your own recordings. A transcribing speech model
+    /// still hears everything; only commands without the phrase are dropped.
     #[command(after_help = examples!(
         "wake record --config personas/miss-minutes.toml",
         "wake test --config personas/miss-minutes.toml"
