@@ -181,11 +181,12 @@ async fn session(
     headless: bool,
     sound: bool,
     hud: overlay::HudOptions,
+    avatar: Option<overlay::AvatarConfig>,
 ) -> Result<ControlHandle, Error> {
     let overlay: Arc<dyn Overlay> = if headless {
         Arc::new(overlay::NoopOverlay)
     } else {
-        overlay::platform_overlay_with_options(hud)?
+        overlay::platform_overlay_with_avatar(hud, avatar)?
     };
     let audio =
         if sound && (models.capabilities.speech_input || models.capabilities.brain_audio_output) {
@@ -194,6 +195,25 @@ async fn session(
             None
         };
     Ok(control::start_control(Default::default(), desktop, overlay, audio, models).await?)
+}
+
+/// A missing or broken sprite folder disables the companion, never the session.
+fn avatar(config: &RoutingConfig) -> Option<overlay::AvatarConfig> {
+    let dir = config.persona.avatar.as_ref()?;
+    if !cfg!(target_os = "windows") {
+        eprintln!("The desktop companion currently appears on Windows only.");
+        return None;
+    }
+    match overlay::AvatarSprites::load(dir) {
+        Ok(sprites) => Some(overlay::AvatarConfig {
+            sprites: Arc::new(sprites),
+            height: config.persona.avatar_size.unwrap_or(overlay::AVATAR_HEIGHT),
+        }),
+        Err(error) => {
+            eprintln!("Desktop companion disabled: {error}");
+            None
+        }
+    }
 }
 
 /// Whether a question may be put to the user. `deskdive mcp` never asks, even
@@ -398,6 +418,7 @@ async fn execute(cli: Cli) -> Result<(), Error> {
     #[cfg(not(target_os = "linux"))]
     let desktop = desktop::platform_desktop()?;
     let hud = cli.hud_options();
+    let avatar = avatar(&config);
     match cli.command {
         Command::Run {
             prompt,
@@ -409,14 +430,14 @@ async fn execute(cli: Cli) -> Result<(), Error> {
                     "No brain selected. Set DEEPSEEK_API_KEY or GEMINI_API_KEY, or choose a profile with --config."
                 );
             }
-            let control = session(desktop, models, headless, !text_only, hud).await?;
+            let control = session(desktop, models, headless, !text_only, hud, avatar).await?;
             let result = interactive::run(&control, prompt).await;
             control.stop().await?;
             result?;
         }
         Command::Bench { output, gui, json } => {
             let control = if gui {
-                Some(session(desktop.clone(), models.clone(), false, false, hud).await?)
+                Some(session(desktop.clone(), models.clone(), false, false, hud, None).await?)
             } else {
                 None
             };
@@ -436,7 +457,7 @@ async fn execute(cli: Cli) -> Result<(), Error> {
         }
         Command::Mcp { headless, .. } => {
             let headless = headless || !desktop.capabilities().capture;
-            let control = session(desktop, models, headless, false, hud).await?;
+            let control = session(desktop, models, headless, false, hud, avatar).await?;
             tracing::info!("MCP ready on standard I/O");
             let result = mcp::serve_stdio(control.clone()).await;
             control.stop().await?;

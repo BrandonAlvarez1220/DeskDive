@@ -9,7 +9,8 @@ use tiny_skia::Pixmap;
 use windows_sys::{
     Win32::{
         Foundation::{
-            ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM,
+            ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE,
+            WPARAM,
         },
         Graphics::{
             Dwm::DwmFlush,
@@ -170,6 +171,10 @@ impl Drop for Layer {
 pub(super) struct Windows {
     canvas: Layer,
     pill: Layer,
+    /// Click-through companion window; shown on its first frame.
+    avatar: Layer,
+    avatar_shown: bool,
+    avatar_hidden: bool,
     excluded: bool,
     visible: bool,
     target: Option<HWND>,
@@ -199,10 +204,16 @@ impl Windows {
         if unsafe { SetPropW(pill.0, PILL_PROPERTY, pill.0) } == 0 {
             return Err(backend(io::Error::last_os_error()));
         }
-        let excluded = exclude_from_capture(canvas.0) & exclude_from_capture(pill.0);
+        let avatar = Layer::new(WS_EX_TRANSPARENT)?;
+        let excluded = exclude_from_capture(canvas.0)
+            & exclude_from_capture(pill.0)
+            & exclude_from_capture(avatar.0);
         Ok(Self {
             canvas,
             pill,
+            avatar,
+            avatar_shown: false,
+            avatar_hidden: false,
             excluded,
             visible: false,
             target: None,
@@ -251,6 +262,35 @@ impl Surfaces for Windows {
         gdi::primary().map_err(backend)
     }
 
+    fn avatar_dock(&self) -> Result<Rect, OverlayError> {
+        let mut area = RECT::default();
+        let ok = unsafe {
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0)
+        };
+        if ok == 0 || area.right <= area.left || area.bottom <= area.top {
+            return self.pill_dock();
+        }
+        Ok(Rect {
+            x: area.left,
+            y: area.top,
+            width: (area.right - area.left) as u32,
+            height: (area.bottom - area.top) as u32,
+        })
+    }
+
+    fn supports_avatar(&self) -> bool {
+        true
+    }
+
+    fn draw_avatar(&mut self, frame: &Pixmap, bounds: Rect) -> Result<(), OverlayError> {
+        self.avatar.draw(frame, bounds)?;
+        if !self.avatar_shown && !self.avatar_hidden {
+            unsafe { ShowWindow(self.avatar.0, SW_SHOWNOACTIVATE) };
+            self.avatar_shown = true;
+        }
+        Ok(())
+    }
+
     fn draw(
         &mut self,
         canvas: Option<&Pixmap>,
@@ -272,6 +312,12 @@ impl Surfaces for Windows {
         unsafe {
             ShowWindow(self.canvas.0, command);
             ShowWindow(self.pill.0, command);
+        }
+        // Capture fallbacks hide the companion too; it reappears with the HUD.
+        self.avatar_hidden = !visible;
+        if self.avatar_shown || !visible {
+            unsafe { ShowWindow(self.avatar.0, command) };
+            self.avatar_shown = visible;
         }
         self.visible = visible;
         if !visible {

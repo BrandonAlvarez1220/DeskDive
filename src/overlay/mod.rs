@@ -5,6 +5,7 @@ use tokio::time::Instant;
 
 use crate::desktop::{NormPoint, Rect};
 
+mod avatar;
 mod fake;
 mod layout;
 #[cfg(target_os = "macos")]
@@ -16,6 +17,7 @@ mod win32;
 #[cfg(target_os = "linux")]
 mod x11;
 
+pub use avatar::{Avatar, AvatarConfig, AvatarSprites, DEFAULT_HEIGHT as AVATAR_HEIGHT, Mood};
 pub use fake::{FakeOverlay, NoopOverlay};
 pub use layout::{DEFAULT_TOP_OFFSET, PillLayout};
 #[cfg(target_os = "macos")]
@@ -44,6 +46,14 @@ pub fn platform_overlay_with_top_offset(
 pub fn platform_overlay_with_options(
     options: HudOptions,
 ) -> Result<std::sync::Arc<dyn Overlay>, OverlayError> {
+    platform_overlay_with_avatar(options, None)
+}
+
+/// The HUD plus an optional desktop companion where the platform has a window for it.
+pub fn platform_overlay_with_avatar(
+    options: HudOptions,
+    avatar: Option<AvatarConfig>,
+) -> Result<std::sync::Arc<dyn Overlay>, OverlayError> {
     #[cfg(target_os = "linux")]
     if lacks_native_overlay(&crate::session::resolve()) {
         // A capture-only session still works, for example over MCP, so run
@@ -51,7 +61,9 @@ pub fn platform_overlay_with_options(
         tracing::warn!("No on-screen overlay on native Wayland yet. Continuing without one.");
         return Ok(std::sync::Arc::new(NoopOverlay));
     }
-    Ok(std::sync::Arc::new(NativeOverlay::with_options(options)?))
+    Ok(std::sync::Arc::new(NativeOverlay::with_avatar(
+        options, avatar,
+    )?))
 }
 
 /// True when DeskDive will drive native Wayland, which has no HUD yet. A Wayland

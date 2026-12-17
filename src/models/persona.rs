@@ -29,6 +29,10 @@ pub struct PersonaConfig {
     pub file: Option<PathBuf>,
     /// Prebuilt voice name for brains that speak (Gemini Live).
     pub voice: Option<String>,
+    /// Folder of companion sprites (`idle.png` required); relative to the routing file.
+    pub avatar: Option<PathBuf>,
+    /// Logical companion height in pixels.
+    pub avatar_size: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,10 +43,10 @@ pub struct Persona {
 
 impl PersonaConfig {
     pub(crate) fn rebase(&mut self, dir: &Path) {
-        if let Some(file) = &mut self.file
-            && file.is_relative()
-        {
-            *file = dir.join(&*file);
+        for path in [&mut self.file, &mut self.avatar].into_iter().flatten() {
+            if path.is_relative() {
+                *path = dir.join(&*path);
+            }
         }
     }
 
@@ -63,6 +67,14 @@ impl PersonaConfig {
             .as_deref()
             .map(str::trim)
             .filter(|v| !v.is_empty());
+        if self
+            .avatar_size
+            .is_some_and(|size| !(64..=480).contains(&size))
+        {
+            return Err(ModelError::Config(
+                "Avatar size must be from 64 to 480 pixels".into(),
+            ));
+        }
         if voice.is_some_and(|v| {
             !v.bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -210,6 +222,11 @@ mod tests {
             ..Default::default()
         };
         assert!(voice.resolve().is_err());
+        let tiny = PersonaConfig {
+            avatar_size: Some(10),
+            ..Default::default()
+        };
+        assert!(tiny.resolve().is_err());
     }
 
     #[test]

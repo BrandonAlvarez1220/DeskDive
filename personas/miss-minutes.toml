@@ -17,6 +17,11 @@ file = "miss-minutes.md"
 # Gemini Live prebuilt voice; only brains that speak use it.
 # Remove this line if your Gemini model rejects the voice name.
 voice = "Zephyr"
+# Desktop companion (Windows): put idle.png, and optionally listening.png,
+# thinking.png, acting.png, reviewing.png, paused.png, celebrating.png, here.
+# The folder is git-ignored so character art stays local.
+avatar = "miss-minutes"
+avatar_size = 160
 
 [profiles.live]
 adapter = "gemini-live"

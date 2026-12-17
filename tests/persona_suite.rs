@@ -148,6 +148,14 @@ fn shipped_miss_minutes_config_loads() {
             .starts_with("Eres Miss Minutes")
     );
     assert_eq!(persona.voice(), Some("Zephyr"));
+    assert!(
+        config
+            .persona
+            .avatar
+            .unwrap()
+            .ends_with("personas/miss-minutes")
+    );
+    assert_eq!(config.persona.avatar_size, Some(160));
     for name in ["live", "fast", "local", "claude"] {
         assert!(config.profiles.contains_key(name), "{name}");
     }

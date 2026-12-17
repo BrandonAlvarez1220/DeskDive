@@ -13,8 +13,14 @@ use std::{
 use tiny_skia::Pixmap;
 use tokio::sync::{broadcast, oneshot};
 
-use super::{render::Renderer, *};
+use super::{
+    avatar::{Avatar, AvatarConfig},
+    render::Renderer,
+    *,
+};
 
+#[cfg(test)]
+mod avatar_tests;
 #[cfg(test)]
 mod tests;
 
@@ -91,6 +97,17 @@ pub(super) trait Surfaces {
     /// above `pill_dock()`.
     fn pill_top_inset(&self) -> ResultOf<u32> {
         Ok(0)
+    }
+    /// Where a desktop companion may stand. Windows excludes the taskbar.
+    fn avatar_dock(&self) -> ResultOf<Rect> {
+        self.pill_dock()
+    }
+    fn supports_avatar(&self) -> bool {
+        false
+    }
+    /// Show one companion frame. Only called when `supports_avatar`.
+    fn draw_avatar(&mut self, _frame: &Pixmap, _bounds: Rect) -> ResultOf<()> {
+        Ok(())
     }
     fn draw(
         &mut self,
@@ -222,18 +239,31 @@ impl NativeOverlay {
     }
 
     pub fn with_options(options: HudOptions) -> ResultOf<Self> {
+        Self::with_avatar(options, None)
+    }
+
+    pub fn with_avatar(options: HudOptions, avatar: Option<AvatarConfig>) -> ResultOf<Self> {
         #[cfg(target_os = "linux")]
         let create = x11::Windows::new;
         #[cfg(target_os = "windows")]
         let create = win32::Windows::new;
         #[cfg(target_os = "macos")]
         let create = macos::Panels::new;
-        Self::start(create, options)
+        Self::start_with_avatar(create, options, avatar)
     }
 
+    #[cfg(test)]
     fn start<S: Surfaces + 'static>(
         create: fn() -> ResultOf<S>,
         options: HudOptions,
+    ) -> ResultOf<Self> {
+        Self::start_with_avatar(create, options, None)
+    }
+
+    fn start_with_avatar<S: Surfaces + 'static>(
+        create: fn() -> ResultOf<S>,
+        options: HudOptions,
+        avatar: Option<AvatarConfig>,
     ) -> ResultOf<Self> {
         let (ready, started) = mpsc::sync_channel(1);
         let (tx, rx) = mpsc::channel::<Request>();
@@ -255,6 +285,7 @@ impl NativeOverlay {
                     }
                 };
                 let mut hud = Hud::with_options(windows, sink.clone(), options, worker_state);
+                hud.avatar = avatar.map(|config| Avatar::new(config, Instant::now()));
                 #[cfg(target_os = "linux")]
                 if let Err(e) = hud.windows.set_visibility_hook(visibility_hook(weak)) {
                     let _ = ready.send(Err(e));
@@ -274,6 +305,10 @@ impl NativeOverlay {
                     if let Err(e) = hud.poll() {
                         let _ = sink.0.send(Err(e.to_string()));
                         break;
+                    }
+                    // A companion failure must never take the HUD or Stop down.
+                    if let Err(error) = hud.tick_avatar() {
+                        tracing::debug!(%error, "Avatar frame skipped");
                     }
                     if let Ok((command, done)) = request {
                         // Standalone callers use present() as a readiness barrier.
@@ -416,6 +451,8 @@ struct Hud<S> {
     countdown: Option<String>,
     answered: Option<u64>,
     options: HudOptions,
+    avatar: Option<Avatar>,
+    avatar_next: Instant,
 }
 
 impl<S: Surfaces> Hud<S> {
@@ -476,7 +513,43 @@ impl<S: Surfaces> Hud<S> {
             retired: false,
             deferred: false,
             captures: vec![],
+            avatar: None,
+            avatar_next: Instant::now(),
         }
+    }
+
+    /// Advance the companion on its own clock, independent of HUD repaints.
+    fn tick_avatar(&mut self) -> ResultOf<()> {
+        let Some(avatar) = &mut self.avatar else {
+            return Ok(());
+        };
+        if !self.windows.supports_avatar() {
+            return Ok(());
+        }
+        let now = Instant::now();
+        if now < self.avatar_next {
+            return Ok(());
+        }
+        self.avatar_next = now + FRAME;
+        let mood = super::Mood::from_hud(
+            self.scene.as_ref().map(|scene| &scene.pill),
+            self.animation.phase(),
+        );
+        avatar.observe(mood, now);
+        if self.hidden != 0 {
+            return Ok(());
+        }
+        let scale = match &self.layout {
+            Some(layout) => layout.scale,
+            None => self.windows.pill_scale()?,
+        };
+        let frame = avatar.frame(now, scale);
+        let bounds = super::avatar::place(
+            self.windows.avatar_dock()?,
+            (frame.width(), frame.height()),
+            scale,
+        );
+        self.windows.draw_avatar(&frame, bounds)
     }
 
     fn request(&mut self, command: Command) -> ResultOf<()> {
