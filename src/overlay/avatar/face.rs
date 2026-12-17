@@ -14,7 +14,8 @@ pub(super) struct RigConfig {
     #[serde(default)]
     pub eyes: Vec<[u32; 4]>,
     pub mouth: Option<[u32; 4]>,
-    pub arm: Option<super::body::ArmConfig>,
+    #[serde(default)]
+    pub arm: Vec<super::body::ArmConfig>,
     pub clock: Option<super::body::ClockConfig>,
 }
 

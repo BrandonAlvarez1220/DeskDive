@@ -15,7 +15,7 @@ use super::{HudPhase, OverlayError, PillState};
 mod body;
 mod face;
 use crate::desktop::Rect;
-use body::{Body, DIAL};
+use body::{ArmStyle, Body, DIAL};
 use face::{Face, Pose, RigConfig};
 
 /// Logical pixels; physical size multiplies by the display scale.
@@ -135,7 +135,7 @@ impl AvatarSprites {
                 "rig.toml boxes do not contain eyes or a mouth".into(),
             ));
         }
-        let body = Body::detect(idle, config.arm.as_ref(), config.clock.as_ref(), ratio)
+        let body = Body::detect(idle, &config.arm, config.clock.as_ref(), ratio)
             .map_err(OverlayError::Unavailable)?;
         (self.face, self.body) = (face, body);
         Ok(())
@@ -411,7 +411,8 @@ impl Avatar {
     pub fn new(config: AvatarConfig, now: Instant) -> Self {
         let arm_rest = |config: &AvatarConfig| {
             let body = config.sprites.body.as_ref()?;
-            body.arm.as_ref().map(|arm| arm.rest)
+            let pointer = body.arms.iter().find(|arm| arm.style == ArmStyle::Pointer);
+            pointer.map(|arm| arm.rest)
         };
         Self {
             life: Life {
@@ -565,31 +566,45 @@ impl Avatar {
             .filter(|_| idle)
             .map(|face| face.draw(plain, self.life.pose(self.mood, now)));
         let sprite = rigged.as_ref().unwrap_or(plain);
-        let arm = body.and_then(|b| b.arm.as_ref());
         let fit = h / sprite.height() as f32;
         let transform = Transform::from_translate(stage.feet.0, stage.feet.1 - lift)
             .pre_rotate(rot)
             .pre_scale(fit * sx * grow, fit * sy * grow)
             .pre_translate(-(sprite.width() as f32) / 2., -(sprite.height() as f32));
         let opacity = opacity * entrance.clamp(0., 1.);
-        if let Some(arm) = arm {
-            let ramp = (t / 0.35).min(1.);
-            let gesture = match self.mood {
-                Mood::Idle => 4. * wave(1. / 3.4),
-                Mood::Listening => 3. * wave(1.3),
-                Mood::Thinking => 5. * wave(1.6).abs(),
-                Mood::Acting if self.life.focus.is_some() => 3. * wave(3.),
-                Mood::Acting => 9. * wave(2.4),
-                Mood::Reviewing => 11. * wave(2.2),
-                Mood::Celebrating => 24. * (2. * PI * t * 2.2).sin(),
-                Mood::Paused => 1.5 * wave(0.25),
+        let ramp = (t / 0.35).min(1.);
+        for arm in body.map_or(&[][..], |b| &b.arms[..]) {
+            let angle = match arm.style {
+                ArmStyle::Pointer => {
+                    let gesture = match self.mood {
+                        Mood::Idle => 4. * wave(1. / 3.4),
+                        Mood::Listening => 3. * wave(1.3),
+                        Mood::Thinking => 5. * wave(1.6).abs(),
+                        Mood::Acting if self.life.focus.is_some() => 3. * wave(3.),
+                        Mood::Acting => 9. * wave(2.4),
+                        Mood::Reviewing => 11. * wave(2.2),
+                        Mood::Celebrating => 24. * (2. * PI * t * 2.2).sin(),
+                        Mood::Paused => 1.5 * wave(0.25),
+                    };
+                    self.life.arm + gesture * ramp
+                }
+                // Negative turns lift the hand off the hip; positive would
+                // push it into the body, so the hip arm never goes there.
+                ArmStyle::Hip => {
+                    let lift = match self.mood {
+                        Mood::Idle => 1.2 * (1. + wave(1. / 3.4)),
+                        Mood::Listening => 6. + 1.5 * wave(1.3),
+                        Mood::Thinking => 2. * wave(1.6).abs(),
+                        Mood::Acting => 4. * wave(2.4).abs(),
+                        // Tapping on the hip while waiting for a Confirm.
+                        Mood::Reviewing => 7. * wave(2.5).max(0.).powi(2),
+                        Mood::Celebrating => 20. * (2. * PI * t * 2.2).sin().abs(),
+                        Mood::Paused => 0.,
+                    };
+                    -lift * ramp
+                }
             };
-            arm.draw(
-                &mut canvas,
-                transform,
-                self.life.arm + gesture * ramp,
-                opacity,
-            );
+            arm.draw(&mut canvas, transform, angle, opacity);
         }
         canvas.draw_pixmap(
             0,

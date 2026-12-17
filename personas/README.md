@@ -64,20 +64,29 @@ mouth = [113, 126, 167, 145]
 - **Boca**: se abre con el volumen real de la voz que suena por los altavoces (RMS de la salida de audio), con ataque rápido y cierre más lento, como una mandíbula. En silencio vuelve la sonrisa original.
 ### Brazo y manecillas
 
-Dos secciones más en el mismo `rig.toml`:
+Más secciones en el mismo `rig.toml`. Cada `[[arm]]` es un brazo; se separa del cuerpo con un círculo (`body`), con un polígono calcado por la orilla del cuerpo (`outline`, para cuerpos que no son redondos) o con ambos:
 
 ```toml
-[arm]
-area = [0, 0, 62, 108]     # caja del brazo levantado
+[[arm]]                    # brazo levantado
+area = [0, 0, 62, 108]     # caja del brazo
 pivot = [52, 92]           # hombro, escondido detrás del cuerpo
 body = [150, 105, 101]     # círculo del cuerpo: x, y, radio
+
+[[arm]]                    # mano en la cadera
+style = "hip"
+area = [196, 108, 279, 200]
+pivot = [245, 121]
+shoulder = 6               # radio del hombro redondo que tapa la unión
+outline = [[249, 108], [279, 108], [279, 200], [202, 200], ...]
 
 [clock]
 center = [145, 98]         # eje de las manecillas
 radius = 78                # cara donde pueden dibujarse
 ```
 
-- **Brazo**: todo lo que hay en la caja fuera del círculo del cuerpo se separa en su propia capa y gira desde el hombro; el cuerpo tapa la articulación. Se mece en reposo, se acerca a la cabeza al escuchar, golpetea al pensar, **apunta hacia donde DeskDive hace clic** al actuar, mueve el dedo ("ajá") esperando tu Confirm y saluda al celebrar.
+- **Brazo levantado** (`style = "pointer"`, por defecto): todo lo que hay en la caja fuera del círculo del cuerpo se separa en su propia capa y gira desde el hombro; el cuerpo tapa la articulación. Se mece en reposo, se acerca a la cabeza al escuchar, golpetea al pensar, **apunta hacia donde DeskDive hace clic** al actuar, mueve el dedo ("ajá") esperando tu Confirm y saluda al celebrar.
+- **Mano en la cadera** (`style = "hip"`): sólo se separa del cuerpo, nunca se mete en él. Se despega un poco al escuchar, **golpetea la cadera con impaciencia** mientras espera tu Confirm y aletea al celebrar.
+- Calca el polígono justo del lado del brazo de la línea del cuerpo: si la línea queda partida, un pedazo se va con el brazo y se ve flotando.
 - **Manecillas**: marcan la **hora local real**. Corren rápido al pensar y actuar, giran como locas al celebrar, se congelan en pausa y regresan desenrollándose a la hora real al terminar. Sólo se pintan sobre piel, así que pasan por debajo de ojos, boca y marcas.
 
 - El rig sólo se aplica a `idle.png`; los otros PNG por estado se muestran tal cual.

@@ -1,8 +1,9 @@
-//! The raised arm and the clock hands, rigged on the idle sprite.
+//! The arms and the clock hands, rigged on the idle sprite.
 //!
-//! The arm is every sprite pixel in its box that lies outside the body's
-//! circle. It is lifted onto its own layer and turned about a shoulder hidden
-//! behind the body, so no part of the drawing has to be invented. The hands
+//! An arm is every sprite pixel in its box that lies outside the body's circle
+//! and inside its cut-out outline, when those are given. It is lifted onto its
+//! own layer and turned about a shoulder hidden behind the body, so no part of
+//! the drawing has to be invented. The hands
 //! are drawn from the clock's centre only over skin-coloured pixels, so they
 //! pass under the eyes, the mouth and the hour marks.
 use serde::Deserialize;
@@ -23,7 +24,25 @@ pub(super) struct ArmConfig {
     /// Shoulder joint, tucked behind the body: `[x, y]`.
     pub pivot: [f32; 2],
     /// The body's circle, `[x, y, radius]`; the arm is what lies outside it.
-    pub body: [f32; 3],
+    pub body: Option<[f32; 3]>,
+    /// A polygon traced around the arm along the body's edge, `[[x, y], ...]`,
+    /// for bodies whose edge is not a circle.
+    pub outline: Option<Vec<[f32; 2]>>,
+    /// Radius of the round shoulder that fills the joint; 7.5 by default.
+    pub shoulder: Option<f32>,
+    #[serde(default)]
+    pub style: ArmStyle,
+}
+
+/// How an arm moves.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum ArmStyle {
+    /// A free arm: sways, points at the work, wags and waves.
+    #[default]
+    Pointer,
+    /// A hand resting on the hip: lifts away from the body, taps impatiently.
+    Hip,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -36,9 +55,9 @@ pub(super) struct ClockConfig {
 }
 
 pub(super) struct Body {
-    /// The idle sprite with the arm lifted out.
+    /// The idle sprite with the arms lifted out.
     pub stripped: Pixmap,
-    pub arm: Option<Arm>,
+    pub arms: Vec<Arm>,
     pub clock: Option<Clock>,
 }
 
@@ -47,6 +66,7 @@ pub(super) struct Arm {
     pivot: (f32, f32),
     /// Direction from shoulder to fingertip as drawn, in degrees (y down).
     pub rest: f32,
+    pub style: ArmStyle,
     cap: f32,
     color: ColorU8,
     ratio: f32,
@@ -70,20 +90,28 @@ fn orange(c: ColorU8) -> bool {
 impl Body {
     pub(super) fn detect(
         sprite: &Pixmap,
-        arm: Option<&ArmConfig>,
+        arms: &[ArmConfig],
         clock: Option<&ClockConfig>,
         ratio: f32,
     ) -> Result<Option<Self>, String> {
-        if arm.is_none() && clock.is_none() {
+        if arms.is_empty() && clock.is_none() {
             return Ok(None);
         }
         let mut stripped = sprite.clone();
-        let arm = arm
-            .map(|config| {
+        let arms = arms
+            .iter()
+            .enumerate()
+            .map(|(n, config)| {
+                if config.body.is_none() && config.outline.is_none() {
+                    return Err(format!(
+                        "rig.toml arm {} needs `body` or `outline` to tell it from the body",
+                        n + 1
+                    ));
+                }
                 Arm::detect(sprite, &mut stripped, config, ratio)
-                    .ok_or("rig.toml [arm] box holds no arm outside the body circle")
+                    .ok_or_else(|| format!("rig.toml arm {} cuts out no arm", n + 1))
             })
-            .transpose()?;
+            .collect::<Result<Vec<_>, _>>()?;
         let clock = clock
             .map(|config| {
                 Clock::detect(sprite, config, ratio)
@@ -92,7 +120,7 @@ impl Body {
             .transpose()?;
         Ok(Some(Self {
             stripped,
-            arm,
+            arms,
             clock,
         }))
     }
@@ -110,9 +138,18 @@ impl Arm {
         let [x0, y0, x1, y1] = config.area.map(s);
         let (x1, y1) = (x1.min(w), y1.min(h));
         let pivot = (config.pivot[0] * ratio, config.pivot[1] * ratio);
-        let [bx, by, br] = config.body.map(|v| v * ratio);
         // The body's anti-aliased rim spills a pixel or two past its circle.
-        let cut = br + 1.5 * ratio.max(0.5);
+        let circle = config
+            .body
+            .map(|[bx, by, br]| (bx * ratio, by * ratio, br * ratio + 1.5 * ratio.max(0.5)));
+        let outline: Option<Vec<(f32, f32)>> = config
+            .outline
+            .as_ref()
+            .map(|points| points.iter().map(|[x, y]| (x * ratio, y * ratio)).collect());
+        let belongs = |x: f32, y: f32| {
+            circle.is_none_or(|(bx, by, cut)| (x - bx).hypot(y - by) > cut)
+                && outline.as_ref().is_none_or(|poly| inside(poly, x, y))
+        };
 
         let mut layer = Pixmap::new(w, h)?;
         let (mut count, mut tip, mut far) = (0u32, pivot, 0f32);
@@ -122,7 +159,7 @@ impl Arm {
                 let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
                 let i = (y * w + x) as usize;
                 let px = sprite.pixels()[i];
-                if px.alpha() == 0 || (fx - bx).hypot(fy - by) <= cut {
+                if px.alpha() == 0 || !belongs(fx, fy) {
                     continue;
                 }
                 layer.pixels_mut()[i] = px;
@@ -154,7 +191,8 @@ impl Arm {
             layer,
             pivot,
             rest: (tip.1 - pivot.1).atan2(tip.0 - pivot.0).to_degrees(),
-            cap: br * 0.075,
+            style: config.style,
+            cap: config.shoulder.unwrap_or(7.5) * ratio,
             color,
             ratio,
         })
@@ -200,6 +238,20 @@ impl Arm {
             None,
         );
     }
+}
+
+/// Even-odd point-in-polygon test.
+fn inside(poly: &[(f32, f32)], x: f32, y: f32) -> bool {
+    let mut odd = false;
+    let mut j = poly.len().wrapping_sub(1);
+    for (i, &(xi, yi)) in poly.iter().enumerate() {
+        let (xj, yj) = poly[j];
+        if (yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi {
+            odd = !odd;
+        }
+        j = i;
+    }
+    odd
 }
 
 impl Clock {
@@ -328,17 +380,18 @@ mod tests {
         ArmConfig {
             area: [0, 0, 40, 60],
             pivot: [26., 52.],
-            body: [50., 60., 30.],
+            body: Some([50., 60., 30.]),
+            outline: None,
+            shoulder: None,
+            style: ArmStyle::Pointer,
         }
     }
 
     #[test]
     fn the_arm_is_lifted_off_the_body() {
         let sprite = sprite();
-        let body = Body::detect(&sprite, Some(&arm()), None, 1.)
-            .unwrap()
-            .unwrap();
-        let arm = body.arm.unwrap();
+        let body = Body::detect(&sprite, &[arm()], None, 1.).unwrap().unwrap();
+        let arm = body.arms.into_iter().next().unwrap();
         // The fingertip is up and to the left of the shoulder.
         assert!((arm.rest - (-112.)).abs() < 6., "{}", arm.rest);
         assert_eq!(body.stripped.pixel(14, 20).unwrap().alpha(), 0);
@@ -351,10 +404,10 @@ mod tests {
 
     #[test]
     fn turning_the_arm_moves_the_hand() {
-        let body = Body::detect(&sprite(), Some(&arm()), None, 1.)
+        let body = Body::detect(&sprite(), &[arm()], None, 1.)
             .unwrap()
             .unwrap();
-        let arm = body.arm.unwrap();
+        let arm = body.arms.into_iter().next().unwrap();
         let mut still = Pixmap::new(100, 100).unwrap();
         arm.draw(&mut still, Transform::identity(), 0., 1.);
         let mut waved = Pixmap::new(100, 100).unwrap();
@@ -370,7 +423,7 @@ mod tests {
             center: [50., 60.],
             radius: 28.,
         };
-        let body = Body::detect(&sprite, None, Some(&clock), 1.)
+        let body = Body::detect(&sprite, &[], Some(&clock), 1.)
             .unwrap()
             .unwrap();
         let clock = body.clock.unwrap();
@@ -390,10 +443,33 @@ mod tests {
         let sprite = sprite();
         let nowhere = ArmConfig {
             area: [60, 0, 100, 20],
-            pivot: [80., 10.],
-            body: [50., 60., 30.],
+            ..arm()
         };
-        assert!(Body::detect(&sprite, Some(&nowhere), None, 1.).is_err());
-        assert!(Body::detect(&sprite, None, None, 1.).unwrap().is_none());
+        assert!(Body::detect(&sprite, &[nowhere], None, 1.).is_err());
+        let unbounded = ArmConfig {
+            body: None,
+            ..arm()
+        };
+        assert!(Body::detect(&sprite, &[unbounded], None, 1.).is_err());
+        assert!(Body::detect(&sprite, &[], None, 1.).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_outline_cuts_an_arm_from_a_body_that_is_not_round() {
+        let sprite = sprite();
+        // A triangle around the upper arm only; the body circle is not used.
+        let traced = ArmConfig {
+            body: None,
+            outline: Some(vec![[0., 0.], [40., 0.], [20., 40.], [0., 40.]]),
+            style: ArmStyle::Hip,
+            ..arm()
+        };
+        let body = Body::detect(&sprite, &[traced], None, 1.).unwrap().unwrap();
+        let arm = &body.arms[0];
+        assert_eq!(arm.style, ArmStyle::Hip);
+        assert_eq!(body.stripped.pixel(14, 20).unwrap().alpha(), 0);
+        // Arm below the outline stays with the body.
+        assert!(body.stripped.pixel(24, 46).unwrap().alpha() > 0);
+        assert_eq!(arm.layer.pixel(24, 46).unwrap().alpha(), 0);
     }
 }
