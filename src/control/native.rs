@@ -19,8 +19,55 @@ pub(super) fn focused(observation: &Observation, target: &str) -> bool {
     })
 }
 
+/// The folder a spoken or typed name refers to, as a Windows shell location.
+/// `Some("")` is File Explorer itself. Names are matched in English and
+/// Spanish, without accents or case, because models pass the user's words.
+pub(super) fn known_folder(target: &str) -> Option<&'static str> {
+    let name: String = target
+        .trim()
+        .trim_matches(|c: char| c == '"' || c == '\'')
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' => 'u',
+            other => other,
+        })
+        .collect();
+    let name = name
+        .strip_prefix("carpeta de ")
+        .or_else(|| name.strip_prefix("la carpeta de "))
+        .or_else(|| name.strip_prefix("mis "))
+        .or_else(|| name.strip_prefix("my "))
+        .unwrap_or(&name)
+        .trim();
+    Some(match name {
+        "explorer"
+        | "explorer.exe"
+        | "file explorer"
+        | "windows explorer"
+        | "explorador"
+        | "explorador de archivos"
+        | "explorador de windows"
+        | "this pc"
+        | "este equipo" => "",
+        "downloads" | "descargas" => "shell:Downloads",
+        "documents" | "documentos" => "shell:Personal",
+        "pictures" | "images" | "imagenes" | "fotos" => "shell:My Pictures",
+        "desktop" | "escritorio" => "shell:Desktop",
+        "music" | "musica" => "shell:My Music",
+        "videos" => "shell:My Video",
+        _ => return None,
+    })
+}
+
 pub(super) async fn launch(intent: &str, target: &str) -> Result<(), ControlError> {
     let mut command = launcher(intent, target)?;
+    // explorer.exe reports exit code 1 even when the window opens.
+    let checked = command.as_std().get_program() != "explorer.exe";
     let status = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -29,7 +76,7 @@ pub(super) async fn launch(intent: &str, target: &str) -> Result<(), ControlErro
         .status()
         .await
         .map_err(|err| DesktopError::Unavailable(err.to_string()))?;
-    if !status.success() {
+    if checked && !status.success() {
         return Err(DesktopError::Backend(format!("{intent} failed: {status}")).into());
     }
     Ok(())
@@ -48,6 +95,12 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
     {
         return Err(ControlError::InvalidRequest(
             "Expected an HTTP or HTTPS URL".into(),
+        ));
+    }
+    if intent == "open_folder" && known_folder(target).is_none() {
+        return Err(ControlError::InvalidRequest(
+            "Unknown folder. Use Downloads, Documents, Pictures, Desktop, Music, Videos or File Explorer"
+                .into(),
         ));
     }
     if intent == "launch_app" && target.contains(['/', '\\']) {
@@ -71,6 +124,12 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
         };
         command.arg(target);
     }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if intent == "open_folder" {
+        return Err(
+            DesktopError::Unavailable("open_folder is available on Windows only".into()).into(),
+        );
+    }
     #[cfg(target_os = "macos")]
     {
         command = Command::new("open");
@@ -81,7 +140,16 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
     }
     #[cfg(target_os = "windows")]
     {
-        if intent == "focus_window" {
+        let folder = match intent {
+            "open_folder" | "launch_app" => known_folder(target),
+            _ => None,
+        };
+        if let Some(folder) = folder {
+            command = Command::new("explorer.exe");
+            if !folder.is_empty() {
+                command.arg(folder);
+            }
+        } else if intent == "focus_window" {
             command = Command::new("powershell.exe");
             command.env("DESKDIVE_FOCUS", target).args([
                 "-NoProfile",
@@ -184,6 +252,40 @@ mod tests {
 
         let url = launcher("open_url", "https://example.org").unwrap();
         assert_eq!(url.as_std().get_program(), "explorer.exe");
+    }
+
+    #[test]
+    fn known_folders_match_english_and_spanish_names() {
+        for (target, folder) in [
+            ("Descargas", Some("shell:Downloads")),
+            ("la carpeta de descargas", Some("shell:Downloads")),
+            ("Downloads", Some("shell:Downloads")),
+            ("Mis Documentos", Some("shell:Personal")),
+            ("Imágenes", Some("shell:My Pictures")),
+            ("Explorador de archivos", Some("")),
+            ("File Explorer", Some("")),
+            ("Spotify", None),
+        ] {
+            assert_eq!(known_folder(target), folder, "{target}");
+        }
+        assert!(matches!(
+            launcher("open_folder", "Spotify"),
+            Err(ControlError::InvalidRequest(_))
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_folders_open_in_explorer() {
+        let downloads = launcher("open_folder", "Descargas").unwrap();
+        assert_eq!(downloads.as_std().get_program(), "explorer.exe");
+        assert_eq!(
+            downloads.as_std().get_args().collect::<Vec<_>>(),
+            ["shell:Downloads"]
+        );
+        let explorer = launcher("launch_app", "Explorador de archivos").unwrap();
+        assert_eq!(explorer.as_std().get_program(), "explorer.exe");
+        assert_eq!(explorer.as_std().get_args().count(), 0);
     }
 
     #[test]

@@ -179,7 +179,7 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function("clear", &drawing("Clear the annotations."), json!({}), &[]),
         function(
             "semantic_action",
-            "Request a native action such as focus_window, launch_app, open_url or clipboard_paste. Use click or key to minimize or close a window.",
+            "Request a native action: launch_app (an application name), open_folder (Downloads, Documents, Pictures, Desktop, Music, Videos, or File Explorer itself), open_url, focus_window or clipboard_paste. Use click or key to minimize or close a window.",
             json!({
                 "intent":string,
                 "target":{"type":"string","description":"Plain text such as a window title, application name, URL or paste content."},
@@ -422,6 +422,11 @@ fn parse(name: &str, args: &Value) -> Result<Update, ModelError> {
             });
         }
         "semantic_action" => {
+            tracing::debug!(
+                intent = args["intent"].as_str().unwrap_or_default(),
+                target = args["target"].as_str().unwrap_or_default(),
+                "semantic action"
+            );
             return Ok(Update::SemanticAction {
                 intent: string("intent")?,
                 target: string("target")?,

@@ -240,7 +240,7 @@ impl Work {
                             elapsed: started_at.elapsed(),
                         }));
                     }
-                    name @ ("open_url" | "launch_app" | "focus_window") => {
+                    name @ ("open_url" | "launch_app" | "focus_window" | "open_folder") => {
                         self.wait(native::launch(name, &target)).await?;
                         if name == "focus_window" {
                             predicate = Some(OsPredicate::WindowTitleContains(target));
@@ -268,7 +268,12 @@ impl Work {
                             Err(reason) => return Ok(ResultMsg::Failed(reason)),
                         }
                     }
-                    _ => return Ok(ResultMsg::Failed("Unsupported semantic action".into())),
+                    other => {
+                        tracing::warn!("Unsupported semantic action {other:?}");
+                        return Ok(ResultMsg::Failed(
+                            "Unsupported semantic action. Use launch_app, open_folder, open_url, focus_window or clipboard_paste".into(),
+                        ));
+                    }
                 }
             }
             Update::Ready(Action::Key { chord }) => {

@@ -594,6 +594,11 @@ impl Owner {
                     }
                     result => result,
                 };
+                match &result {
+                    Err(error) => tracing::warn!("Action failed: {error}"),
+                    Ok(ResultMsg::Failed(reason)) => tracing::warn!("Action failed: {reason:?}"),
+                    Ok(_) => {}
+                }
                 self.respond(reply, result);
             }
             Completion::Observed(reply, result) => {
