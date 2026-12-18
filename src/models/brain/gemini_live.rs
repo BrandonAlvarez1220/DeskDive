@@ -636,8 +636,9 @@ impl Session {
 }
 
 /// Messages this adapter reads or may safely ignore.
-const KNOWN_MESSAGES: [&str; 7] = [
+const KNOWN_MESSAGES: [&str; 8] = [
     "setupComplete",
+    "voiceActivity",
     "serverContent",
     "toolCall",
     "toolCallCancellation",

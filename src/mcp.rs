@@ -210,7 +210,7 @@ fn tools() -> Value {
     });
     let update = json!({"type":"object","minProperties":1,"maxProperties":1,"additionalProperties":false,
         "properties":{"ready":action,"semantic_action":{"type":"object","required":["intent","target","expected_effect"],
-            "properties":{"intent":{"type":"string","description":"Use open_url, launch_app, open_folder (Downloads, Documents, Pictures, Desktop, Music, Videos or File Explorer), focus_window or clipboard_paste for native operations."},"target":text,"expected_effect":text}}}});
+            "properties":{"intent":{"type":"string","description":"Use open_url, launch_app, open_folder (Downloads, Documents, Pictures, Desktop, Music, Videos or File Explorer), search_web, search_youtube, search_spotify (target is the search text), close_tab, close_window (target is the window, or empty for the active one), focus_window or clipboard_paste for native operations."},"target":text,"expected_effect":text}}}});
     let empty = json!({"type":"object","properties":{},"additionalProperties":false});
     json!([
         {"name":"desktop_observe","description":"Capture a PNG and source display geometry without the HUD.","inputSchema":{

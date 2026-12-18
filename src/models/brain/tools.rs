@@ -179,7 +179,7 @@ pub(super) fn declarations(motor: super::MotorMode) -> Vec<Value> {
         function("clear", &drawing("Clear the annotations."), json!({}), &[]),
         function(
             "semantic_action",
-            "Request a native action: launch_app (an application name), open_folder (Downloads, Documents, Pictures, Desktop, Music, Videos, or File Explorer itself), open_url, focus_window or clipboard_paste. Use click or key to minimize or close a window.",
+            "Request a native action. Prefer these over clicking: launch_app (an application name, or browser for the default web browser), open_folder (Downloads, Documents, Pictures, Desktop, Music, Videos, or File Explorer itself), open_url, search_web, search_youtube and search_spotify (target is the search text; they open the results directly), close_tab (the active browser tab), close_window (target is the window or app to close, or empty for the active one), focus_window or clipboard_paste.",
             json!({
                 "intent":string,
                 "target":{"type":"string","description":"Plain text such as a window title, application name, URL or paste content."},
@@ -289,9 +289,16 @@ fn integer<T: TryFrom<i128>>(value: &Value, expected: &str) -> Result<T, ModelEr
 
 fn point(value: &Value, field: &str) -> Result<NormPoint, ModelError> {
     let axis = |key: &str| {
-        value[key]
-            .as_f64()
-            .ok_or_else(|| invalid(format!("{field}.{key} must be a number in [0,1]")))
+        value[key].as_f64().ok_or_else(|| {
+            // Name the keys the model used instead, so a habit can be corrected.
+            let used: Vec<String> = value
+                .as_object()
+                .map(|o| o.keys().map(|k| k.chars().take(24).collect()).collect())
+                .unwrap_or_default();
+            invalid(format!(
+                "{field}.{key} must be a number in [0,1]; send {{\"x\":0.5,\"y\":0.5}}, not keys {used:?}"
+            ))
+        })
     };
     Ok(NormPoint {
         x: axis("x")?,

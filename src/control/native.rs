@@ -64,6 +64,44 @@ pub(super) fn known_folder(target: &str) -> Option<&'static str> {
     })
 }
 
+/// Turn the friendlier intents a voice model reaches for into the fixed native
+/// launches below. The user's words only ever become one URL-encoded argument.
+pub(super) fn rewrite(intent: &str, target: &str) -> Option<(&'static str, String)> {
+    let query = target.trim();
+    let encoded = || url::form_urlencoded::byte_serialize(query.as_bytes()).collect::<String>();
+    Some(match intent {
+        "launch_app" if browser(query) => ("open_url", "https://www.google.com".into()),
+        "search_web" if !query.is_empty() => (
+            "open_url",
+            format!("https://www.google.com/search?q={}", encoded()),
+        ),
+        "search_youtube" if !query.is_empty() => (
+            "open_url",
+            format!("https://www.youtube.com/results?search_query={}", encoded()),
+        ),
+        "search_spotify" if !query.is_empty() => (
+            "open_spotify",
+            format!("spotify:search:{}", encoded().replace('+', "%20")),
+        ),
+        _ => return None,
+    })
+}
+
+/// Whether an application name means "the web browser" rather than a product.
+fn browser(name: &str) -> bool {
+    matches!(
+        name.to_lowercase().as_str(),
+        "browser"
+            | "web browser"
+            | "default browser"
+            | "internet"
+            | "navegador"
+            | "navegador web"
+            | "el navegador"
+            | "explorador web"
+    )
+}
+
 pub(super) async fn launch(intent: &str, target: &str) -> Result<(), ControlError> {
     let mut command = launcher(intent, target)?;
     // explorer.exe reports exit code 1 even when the window opens.
@@ -97,6 +135,11 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
             "Expected an HTTP or HTTPS URL".into(),
         ));
     }
+    if intent == "open_spotify" && !target.starts_with("spotify:search:") {
+        return Err(ControlError::InvalidRequest(
+            "Expected a Spotify search".into(),
+        ));
+    }
     if intent == "open_folder" && known_folder(target).is_none() {
         return Err(ControlError::InvalidRequest(
             "Unknown folder. Use Downloads, Documents, Pictures, Desktop, Music, Videos or File Explorer"
@@ -113,7 +156,7 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
     #[cfg(target_os = "linux")]
     {
         command = match intent {
-            "open_url" => Command::new("xdg-open"),
+            "open_url" | "open_spotify" => Command::new("xdg-open"),
             "launch_app" => Command::new("gtk-launch"),
             "focus_window" => {
                 let mut focus = Command::new("wmctrl");
@@ -149,6 +192,9 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
             if !folder.is_empty() {
                 command.arg(folder);
             }
+        } else if intent == "open_spotify" {
+            command = Command::new("explorer.exe");
+            command.arg(target);
         } else if intent == "focus_window" {
             command = Command::new("powershell.exe");
             command.env("DESKDIVE_FOCUS", target).args([
@@ -252,6 +298,32 @@ mod tests {
 
         let url = launcher("open_url", "https://example.org").unwrap();
         assert_eq!(url.as_std().get_program(), "explorer.exe");
+    }
+
+    #[test]
+    fn friendly_intents_become_fixed_launches() {
+        assert_eq!(
+            rewrite("search_youtube", "Bad Bunny & co"),
+            Some((
+                "open_url",
+                "https://www.youtube.com/results?search_query=Bad+Bunny+%26+co".into()
+            ))
+        );
+        assert_eq!(
+            rewrite("search_spotify", "La Bamba"),
+            Some(("open_spotify", "spotify:search:La%20Bamba".into()))
+        );
+        assert_eq!(
+            rewrite("launch_app", "Navegador"),
+            Some(("open_url", "https://www.google.com".into()))
+        );
+        assert_eq!(rewrite("launch_app", "Spotify"), None);
+        assert_eq!(rewrite("search_web", "  "), None);
+        assert!(launcher("open_spotify", "spotify:search:x").is_ok());
+        assert!(matches!(
+            launcher("open_spotify", "spotify:user:x"),
+            Err(ControlError::InvalidRequest(_))
+        ));
     }
 
     #[test]
