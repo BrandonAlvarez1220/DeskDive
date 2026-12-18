@@ -224,9 +224,13 @@ impl Listener {
         }
         self.pending = 0;
         let audio = self.history.make_contiguous();
-        // Only the last second matters for "is anyone speaking"; skip DTW on silence.
-        let tail = &audio[audio.len().saturating_sub(RATE as usize)..];
-        if rms(tail) < SPEECH_RMS {
+        // Only the last half second matters for "is anyone speaking"; skip DTW
+        // on silence. The same window as `deskdive wake test`, so a short name
+        // spoken in a quiet room is not averaged away by the silence around it.
+        let tail = &audio[audio.len().saturating_sub(RATE as usize / 2)..];
+        let level = rms(tail);
+        tracing::trace!(level, gate = SPEECH_RMS, "wake level");
+        if level < SPEECH_RMS {
             return None;
         }
         let distance = self.wake.distance(audio)?;

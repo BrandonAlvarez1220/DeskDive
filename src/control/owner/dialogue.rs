@@ -663,6 +663,12 @@ impl Owner {
         let wake = (self.config.wake.as_ref())
             .filter(|wake| duplex && wake.hears_audio())
             .map(|wake| wake.listener());
+        tracing::debug!(
+            configured = self.config.wake.is_some(),
+            listening = wake.is_some(),
+            duplex,
+            "microphone open"
+        );
         self.speech = Some(Microphone {
             _cancel: ctx.cancellation_token.clone().drop_guard(),
             onset: SpeechOnset::default(),
@@ -719,11 +725,13 @@ impl Owner {
                 if let Some(brain) = &mut self.dialogue
                     && !brain.eof
                 {
+                    tracing::trace!("microphone audio to the open conversation");
                     brain.send_audio(pcm);
                     return;
                 }
                 let microphone = self.speech.as_mut().unwrap();
                 if audio_playing {
+                    tracing::trace!("microphone ignored while audio plays");
                     // Never wake on the assistant's own voice saying its name.
                     microphone.onset = SpeechOnset::default();
                     if let Some(wake) = &mut microphone.wake {
