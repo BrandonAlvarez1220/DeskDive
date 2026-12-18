@@ -82,6 +82,8 @@ pub async fn test(config: &RoutingConfig) -> Result<(), Error> {
     let mut history: Vec<i16> = Vec::new();
     let mut pending = 0;
     let mut closest: Option<f32> = None;
+    // Same rule as a session's listener: keep matching briefly after the voice fades.
+    let mut hangover = 0;
     while let Some(chunk) = microphone.next().await {
         let chunk = chunk?;
         pending += chunk.len();
@@ -96,6 +98,11 @@ pub async fn test(config: &RoutingConfig) -> Result<(), Error> {
         pending = 0;
         let recent = &history[history.len().saturating_sub(wake::RATE as usize / 2)..];
         if wake::speaking(recent) {
+            hangover = wake::HANGOVER;
+        } else {
+            hangover = hangover.saturating_sub(wake::RATE as usize / 10);
+        }
+        if wake::speaking(recent) || hangover > 0 {
             if let Some(d) = wake.distance(&history) {
                 closest = Some(closest.map_or(d, |c| c.min(d)));
             }

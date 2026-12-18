@@ -35,7 +35,9 @@ const STEP: usize = RATE as usize / 10;
 /// After a match, ignore the microphone for this long.
 const REFRACTORY: usize = RATE as usize * 2;
 /// Frames quieter than this RMS (about -42 dBFS) never start a match.
-const SPEECH_RMS: f32 = 260.;
+const SPEECH_RMS: f32 = 150.;
+/// How long matching continues after speech drops below `SPEECH_RMS`.
+pub const HANGOVER: usize = RATE as usize / 2;
 pub const DEFAULT_THRESHOLD: f32 = 0.08;
 
 pub type Frame = [f32; CEPSTRA];
@@ -150,6 +152,7 @@ impl WakeWord {
             history: VecDeque::with_capacity(HISTORY),
             pending: 0,
             deaf: 0,
+            hangover: 0,
         }
     }
 
@@ -204,6 +207,8 @@ pub struct Listener {
     history: VecDeque<i16>,
     pending: usize,
     deaf: usize,
+    /// Samples left to keep matching after the voice drops below the gate.
+    hangover: usize,
 }
 
 impl Listener {
@@ -230,8 +235,14 @@ impl Listener {
         let tail = &audio[audio.len().saturating_sub(RATE as usize / 2)..];
         let level = rms(tail);
         tracing::trace!(level, gate = SPEECH_RMS, "wake level");
-        if level < SPEECH_RMS {
+        // The whole name is in the window only as it ends, when the voice is
+        // already fading below the gate: keep matching a moment longer.
+        if level >= SPEECH_RMS {
+            self.hangover = HANGOVER;
+        } else if self.hangover == 0 {
             return None;
+        } else {
+            self.hangover = self.hangover.saturating_sub(STEP);
         }
         let distance = self.wake.distance(audio)?;
         tracing::trace!(distance, "wake word");
@@ -247,6 +258,7 @@ impl Listener {
     pub fn reset(&mut self) {
         self.history.clear();
         self.pending = 0;
+        self.hangover = 0;
     }
 }
 
