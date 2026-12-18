@@ -430,6 +430,7 @@ impl Session {
         let Some(value) = incoming else {
             return Ok(None);
         };
+        trace_message(&value);
         if let (Destination::Brain(events), Some(call)) = (destination, value.get("toolCall")) {
             self.interrupted = false;
             self.tool_calls(ctx, events, socket, call).await?;
@@ -631,6 +632,58 @@ impl Session {
             }
         }
         Ok(invalidated)
+    }
+}
+
+/// Messages this adapter reads or may safely ignore.
+const KNOWN_MESSAGES: [&str; 7] = [
+    "setupComplete",
+    "serverContent",
+    "toolCall",
+    "toolCallCancellation",
+    "usageMetadata",
+    "goAway",
+    "sessionResumptionUpdate",
+];
+
+/// Log the shape of each server message, never its audio or image data. A
+/// kind this adapter does not read is a warning: a newer Live model can
+/// deliver tool calls in a form older code silently drops.
+fn trace_message(value: &Value) {
+    let Some(object) = value.as_object() else {
+        tracing::warn!("Gemini Live sent a non-object message");
+        return;
+    };
+    let keys: Vec<&str> = object.keys().map(String::as_str).collect();
+    let content: Vec<&str> = value["serverContent"]
+        .as_object()
+        .map(|c| c.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let tools: Vec<&str> = value["toolCall"]["functionCalls"]
+        .as_array()
+        .map(|calls| calls.iter().filter_map(|c| c["name"].as_str()).collect())
+        .unwrap_or_default();
+    let parts: Vec<&str> = value["serverContent"]["modelTurn"]["parts"]
+        .as_array()
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(Value::as_object)
+                .flat_map(|part| part.keys().map(String::as_str))
+                .collect()
+        })
+        .unwrap_or_default();
+    tracing::debug!(?keys, ?content, ?parts, ?tools, "Gemini Live message");
+    if parts.contains(&"functionCall") {
+        tracing::warn!("Gemini Live put a function call inside modelTurn, which is not read");
+    }
+    for key in keys.iter().filter(|key| !KNOWN_MESSAGES.contains(key)) {
+        let full = value[*key].to_string();
+        let mut sample: String = full.chars().take(800).collect();
+        if sample.len() < full.len() {
+            sample.push('…');
+        }
+        tracing::warn!("Gemini Live sent an unhandled {key} message: {sample}");
     }
 }
 
